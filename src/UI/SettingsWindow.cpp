@@ -7,7 +7,10 @@
 #include "../Core/AppRuntime.h"
 #include "../Core/AppSettings.h"
 #include "../Core/ApiKeyStorage.h"
+#include "../Core/AccountApi.h"
+#include "../Core/AchievementRuntime.h"
 #include "../Core/MapNames.h"
+#include "../Core/MenuState.h"
 #include "../Core/PathingState.h"
 #include "../Core/OnlinePacks.h"
 #include "../Core/AttributeRuntime.h"
@@ -21,6 +24,7 @@
 #include <cfloat>
 #include <array>
 #include <algorithm>
+#include <ctime>
 
 #pragma comment(lib, "shell32.lib")
 
@@ -48,32 +52,65 @@ void ClearApiKeyDraft() {
 }
 void LoadApiKeyDraft() {
     ClearApiKeyDraft();
-    auto key=ApiKeyStorage::CopyKey();
-    std::copy_n(key.data(),std::min(key.size(),apiKeyDraft.size()-1),apiKeyDraft.data());
-    if(!key.empty())SecureZeroMemory(key.data(),key.size());
+    // A replacement field never copies the saved secret into ImGui's edit/undo buffers.
     apiKeyDraftReady=true;
 }
-[[maybe_unused]] void RenderApiKeySettings() {
-    if(!ImGui::CollapsingHeader("API Key"))return;
+void ApiUpdatedAt(const char* label,std::chrono::system_clock::time_point time) {
+    if(time==std::chrono::system_clock::time_point{})return;
+    const auto raw=std::chrono::system_clock::to_time_t(time);
+    std::tm utc{};
+    if(gmtime_s(&utc,&raw)!=0)return;
+    char text[32]{};std::strftime(text,sizeof(text),"%Y-%m-%d %H:%M:%S UTC",&utc);
+    ImGui::TextDisabled("%s: %s",label,text);
+}
+void RenderApiKeySettings() {
+    if(!ImGui::CollapsingHeader("API Connection")) {
+        if(apiKeyDraftReady)ClearApiKeyDraft();
+        return;
+    }
     if(!apiKeyDraftReady)LoadApiKeyDraft();
     // Reserved provider switch: never persisted or enabled before Keychain exists.
     bool useKeychain=false;
     ImGui::PushItemFlag(ImGuiItemFlags_Disabled,true);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha,ImGui::GetStyle().Alpha*.5f);
-    ImGui::Checkbox("Use API Keychain addon",&useKeychain);
+    ImGui::Checkbox("Use API Keyring addon",&useKeychain);
     ImGui::PopStyleVar();ImGui::PopItemFlag();
     ImGui::SameLine();ImGui::TextDisabled("(not yet available)");
     ImGui::SetNextItemWidth(-1);
     apiKeyWidget=ImGui::GetID("##TaquitoApiKey");
-    ImGui::InputTextWithHint("##TaquitoApiKey","API key",apiKeyDraft.data(),apiKeyDraft.size(),ImGuiInputTextFlags_Password);
-    if(ImGui::Button("Save##TaquitoApiKey")) {
-        if(ApiKeyStorage::Save(apiKeyDraft.data()))LoadApiKeyDraft();
+    ImGui::InputTextWithHint("##TaquitoApiKey",ApiKeyStorage::HasKey()?"Replacement API key":"API key",apiKeyDraft.data(),apiKeyDraft.size(),ImGuiInputTextFlags_Password);
+    if(ImGui::Button("Save and connect##TaquitoApiKey")) {
+        if(ApiKeyStorage::Save(apiKeyDraft.data())) {
+            AccountApi::SetKey(ApiKeyStorage::CopyKey());LoadApiKeyDraft();
+        }
     }
     ImGui::SameLine();
     if(ImGui::Button("Remove##TaquitoApiKey")) {
-        if(ApiKeyStorage::Remove())ClearApiKeyDraft();
+        if(ApiKeyStorage::Remove()){AccountApi::SetKey({});ClearApiKeyDraft();}
     }
+    ImGui::SameLine();
+    const bool canRefresh=AccountApi::CanRefresh();
+    if(!canRefresh){ImGui::PushItemFlag(ImGuiItemFlags_Disabled,true);ImGui::PushStyleVar(ImGuiStyleVar_Alpha,ImGui::GetStyle().Alpha*.5f);}
+    if(ImGui::Button("Refresh##TaquitoApi"))AccountApi::Refresh();
+    if(!canRefresh){ImGui::PopStyleVar();ImGui::PopItemFlag();}
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Refreshes in the background. Requests respect API cache/rate limits and a minimum 30-second manual interval. Automatic checks normally run every five minutes.");
     if(!ApiKeyStorage::Status().empty())ImGui::TextWrapped("%s",ApiKeyStorage::Status().c_str());
+    const auto api=AccountApi::GetSnapshot();
+    ImGui::TextWrapped("Status: %s%s",api->status.c_str(),api->busy?"...":"");
+    if(!api->accountName.empty())ImGui::TextWrapped("Key account: %s",api->accountName.c_str());
+    if(!api->permissions.empty()) {
+        std::string permissions;for(const auto& value:api->permissions){if(!permissions.empty())permissions+=", ";permissions+=value;}
+        ImGui::TextWrapped("Permissions: %s",permissions.c_str());
+    }
+    if(api->phase==AccountApi::Phase::MissingPermissions)ImGui::TextDisabled("Required: account, progression");
+    if(!api->accountId.empty()) {
+        ImGui::TextWrapped("Achievements: %s (%zu records)",api->achievementStatus.c_str(),api->achievements.size());
+        ApiUpdatedAt("Last achievement update",api->achievementsAt);
+        ImGui::TextWrapped("Raids: %s (%zu encounters)",api->raidStatus.c_str(),api->raids.size());
+        ApiUpdatedAt("Last raid update",api->raidsAt);
+    }
+    if(ImGui::Button("Reset temporary achievement activations"))AchievementRuntime::ResetTemporary();
+    if(ImGui::IsItemHovered())ImGui::SetTooltip("Clears local activation locks. Re-enable unchecked categories manually. API-confirmed completion still applies.");
     ImGui::Spacing();
 }
 }
@@ -100,9 +137,6 @@ void SettingsWindow::Render(const std::vector<TacoPack::Pack>& packs, const Rend
         changed |= ImGui::Checkbox("Terrain occlusion (Good Render)",&settings.goodRenderDepth);
         if(!depthAvailable) { ImGui::PopStyleVar(); ImGui::PopItemFlag(); }
         changed |= ImGui::Checkbox("Rendering enabled",&settings.renderingEnabled);
-        changed |= ImGui::Checkbox("In-world markers and trails",&settings.world);
-        changed |= ImGui::Checkbox("Minimap markers and trails",&settings.mini);
-        changed |= ImGui::Checkbox("Full map markers and trails",&settings.big);
         ImGui::Spacing();
         int trailStyle=static_cast<int>(settings.mapTrailStyle);
         if(ImGui::Combo("Map trail style",&trailStyle,"Taco\0Blish HUD\0\0")) {
@@ -111,31 +145,6 @@ void SettingsWindow::Render(const std::vector<TacoPack::Pack>& packs, const Rend
         if(ImGui::IsItemHovered()) ImGui::SetTooltip(settings.mapTrailStyle==AppSettings::MapTrailStyle::BlishHUD ?
             "Solid lines use texture-derived colors or the XML color. Width stays constant as you zoom; 1.00x is 4 pixels at normal UI scale." :
             "Textured trails use the pack's map sizing and zoom attributes.");
-        ImGui::Spacing();
-    }
-    if(ImGui::CollapsingHeader("Scale")) {
-        ImGui::TextDisabled("In world");
-        changed |= ImGui::SliderFloat("Marker distance##World",&settings.worldMarkerDistance,0.25f,4.0f,"%.2fx");
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Moves fadeNear; keeps fadeFar minus fadeNear unchanged. 1x uses the pack's fade range.");
-        changed |= ImGui::SliderFloat("Trail distance##World",&settings.worldTrailDistance,0.25f,4.0f,"%.2fx");
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Moves the fade start without changing its width. Missing fade values use 3000-3500 game inches.");
-        changed |= ImGui::SliderFloat("Marker scale##World",&settings.worldIconSize,0.25f,3.0f,"%.2fx");
-        changed |= ImGui::SliderFloat("Trail width##World",&settings.worldTrailSize,0.25f,3.0f,"%.2fx");
-        ImGui::Spacing();
-        ImGui::TextDisabled("Minimap");
-        changed |= ImGui::SliderFloat("Icon scale##Mini",&settings.miniIconSize,0.25f,3.0f,"%.2fx");
-        changed |= ImGui::SliderFloat("Trail width##Mini",&settings.miniTrailSize,0.25f,3.0f,"%.2fx");
-        ImGui::Spacing();
-        ImGui::TextDisabled("Full map");
-        changed |= ImGui::SliderFloat("Icon scale##Full",&settings.bigIconSize,0.25f,3.0f,"%.2fx");
-        changed |= ImGui::SliderFloat("Trail width##Full",&settings.bigTrailSize,0.25f,3.0f,"%.2fx");
-        ImGui::TextWrapped("1.00x uses normalized pack sizes. Blish HUD map lines use 4 pixels at normal UI scale.");
-        if(ImGui::Button("Reset all scales to 1.00x")) {
-            settings.worldIconSize=settings.worldTrailSize=settings.miniIconSize=settings.miniTrailSize=
-                settings.bigIconSize=settings.bigTrailSize=1.0f;
-            settings.worldMarkerDistance=settings.worldTrailDistance=1.0f;
-            changed=true;
-        }
         ImGui::Spacing();
     }
     if(ImGui::CollapsingHeader("Marker Interaction")) {
@@ -153,7 +162,7 @@ void SettingsWindow::Render(const std::vector<TacoPack::Pack>& packs, const Rend
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Clears Taquito's behavior timers and session activations, including permanent markers. Category checkboxes are preserved.");
         ImGui::Spacing();
     }
-    // Manual key storage remains intact; hide its UI until API features are ready.
+    RenderApiKeySettings();
     if(ImGui::CollapsingHeader("Search")) {
         changed |= ImGui::Checkbox("Filter by Map",&settings.filterByMap);
         changed |= ImGui::Checkbox("Enable Search",&settings.searchEnabled);
@@ -184,11 +193,12 @@ void SettingsWindow::Render(const std::vector<TacoPack::Pack>& packs, const Rend
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Off by default. Each preset remembers category checkboxes. Disabling presets restores the selections from before presets were enabled. Available after packs finish loading.");
         if(!Presets::Status().empty())ImGui::TextWrapped("%s",Presets::Status().c_str());
         int nesting=static_cast<int>(settings.nestingStyle);
-        if(ImGui::Combo("Nesting style",&nesting,"Taquito\0Taco\0\0")) {
+        if(ImGui::Combo("Nesting style",&nesting,"Taquito\0Taco\0Taco (Reversed)\0\0")) {
             settings.nestingStyle=static_cast<AppSettings::NestingStyle>(nesting);changed=true;
         }
-        if(ImGui::IsItemHovered()) ImGui::SetTooltip(settings.nestingStyle==AppSettings::NestingStyle::Taco ?
-            "Hover over an arrow to open its child menu." : "Expand categories inside the same menu.");
+        if(ImGui::IsItemHovered()) ImGui::SetTooltip(settings.nestingStyle==AppSettings::NestingStyle::Taquito ?
+            "Expand categories inside the same menu." : settings.nestingStyle==AppSettings::NestingStyle::TacoReversed ?
+            "Right-aligned rows; left arrows open child menus to the left." : "Hover over an arrow to open its child menu.");
         ImGui::Spacing();
         changed |= ImGui::Checkbox("Fade overlays around player",&settings.playerBubble);
         if(settings.playerBubble) {
@@ -199,9 +209,33 @@ void SettingsWindow::Render(const std::vector<TacoPack::Pack>& packs, const Rend
         ImGui::Spacing();
     }
     if(ImGui::CollapsingHeader("Control HUD")) {
-        changed |= ImGui::Checkbox("Enable Control HUD",&settings.controlHudEnabled);
         int layout=settings.controlHudHorizontal?1:0;
         if(ImGui::Combo("Layout##ControlHUD",&layout,"Vertical\0Horizontal\0\0")){settings.controlHudHorizontal=layout==1;changed=true;}
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Floating HUD layout. Drawers use vertical on the sides and horizontal on the top/bottom when space allows.");
+        ImGui::Spacing();
+    }
+    if(ImGui::CollapsingHeader("Edge Drawers")) {
+        const char*names[]={"Quick Menu","Control HUD","Presets"};
+        for(int i=0;i<3;++i){
+            ImGui::PushID(i);const bool unavailable=i==2&&!settings.presetsEnabled;
+            if(unavailable){ImGui::PushItemFlag(ImGuiItemFlags_Disabled,true);ImGui::PushStyleVar(ImGuiStyleVar_Alpha,ImGui::GetStyle().Alpha*.5f);}
+            auto&drawer=settings.drawers[i];changed|=ImGui::Checkbox(names[i],&drawer.enabled);
+            if(drawer.enabled){
+                ImGui::Indent();int edge=static_cast<int>(drawer.edge),mode=drawer.hover?0:1;
+                if(ImGui::Combo("Edge",&edge,"Left\0Right\0Top\0Bottom\0\0")){drawer.edge=static_cast<AppSettings::DrawerEdge>(edge);changed=true;}
+                if(ImGui::Combo("Open with",&mode,"Hover\0Click\0\0")){drawer.hover=mode==0;changed=true;}
+                ImGui::Unindent();
+            }
+            if(unavailable){ImGui::PopStyleVar();ImGui::PopItemFlag();}
+            ImGui::PopID();
+        }
+        ImGui::Spacing();
+        const char*edges[]={"Left offset","Right offset","Top offset","Bottom offset"};
+        for(int i=0;i<4;++i){
+            changed|=ImGui::SliderFloat(edges[i],&settings.drawerOffsets[i],-1,1,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip(i<2?"Top (-1), center (0), bottom (1)":"Left (-1), center (0), right (1)");
+        }
+        if(ImGui::Button("Center drawer tabs")){settings.drawerOffsets={};changed=true;}
         ImGui::Spacing();
     }
     if(ImGui::CollapsingHeader("Marker Packs")) {
@@ -225,6 +259,11 @@ void SettingsWindow::Render(const std::vector<TacoPack::Pack>& packs, const Rend
         if(settings.filterByMap)ImGui::Text("Map lookup: %s",MapNames::Status().c_str());
         ImGui::Text("Textures: %zu cached, %zu pending; loads: %llu; failures: %llu",renderer.CachedTextures(),renderer.PendingTextures(),
             static_cast<unsigned long long>(renderer.TextureLoads()),static_cast<unsigned long long>(renderer.TextureFailures()));
+        ImGui::Text("Texture memory (estimate): %.2f MiB; unique: %zu; shared references: %zu; avoided: %.2f MiB",
+            static_cast<double>(renderer.TextureBytes())/(1024.0*1024.0),renderer.UniqueTextures(),renderer.SharedTextures(),
+            static_cast<double>(renderer.TextureBytesSaved())/(1024.0*1024.0));
+        ImGui::Text("Mipmapped textures: %zu; fallback loads: %llu",renderer.MipmappedTextures(),
+            static_cast<unsigned long long>(renderer.MipmapFallbacks()));
         ImGui::Text("Texture clears: %llu (%s); load time: %.2f ms; peak: %.2f ms",
             static_cast<unsigned long long>(renderer.TextureClears()),renderer.TextureClearReason(),renderer.LastTextureLoadMs(),renderer.MaxTextureLoadMs());
         ImGui::Text("World passes: %llu; last frame: %s",static_cast<unsigned long long>(QuickMenu::GoodRenderWorldPasses()),
@@ -235,6 +274,10 @@ void SettingsWindow::Render(const std::vector<TacoPack::Pack>& packs, const Rend
         ImGui::Text("Checkpoint contacts: %llu; resets: %llu",static_cast<unsigned long long>(checkpoints.contacts),static_cast<unsigned long long>(checkpoints.resets));
         const auto behaviorStatus=AttributeRuntime::Status();
         ImGui::TextWrapped("%s",behaviorStatus.c_str());
+        if(const auto menuStatus=MenuState::Status();!menuStatus.empty())ImGui::TextWrapped("%s",menuStatus.c_str());
+        const auto achievements=AchievementRuntime::GetDiagnostics();
+        ImGui::Text("Achievement links: %zu markers, %zu trails; temporary: %zu; complete categories: %zu",
+            achievements.linkedMarkers,achievements.linkedTrails,achievements.temporary,achievements.completedCategories);
         const auto bridge=PathingState::GetDiagnostics();
         ImGui::TextUnformatted("Pie UI sharing");
         ImGui::Text("Sharing: %s; packs: %s",bridge.active ? "enabled" : "disabled",bridge.ready ? "ready" : "loading");

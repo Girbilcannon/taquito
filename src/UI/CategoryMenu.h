@@ -3,6 +3,6 @@
 
 namespace CategoryMenu {
 using CopyAction=void (*)(const std::string&,const std::string&);
-// Both layouts edit the same category visibility and use the same save callback.
+// All nesting layouts edit the same category visibility and use the same save callback.
 void Draw(TacoPack::Category& category, AppSettings::NestingStyle style, void (*changed)(),CopyAction copy=nullptr);
 }

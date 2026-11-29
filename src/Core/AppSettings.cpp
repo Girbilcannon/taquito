@@ -82,7 +82,7 @@ void AppSettings::Load(const std::filesystem::path& directory, std::vector<TacoP
     state.searchEnabled=false;
     state.filterByMap=false;
     state.luaScriptAlerts=true;state.worldVerticalOffset=0;state.checkpointHud={};state.resetHud={};
-    state.controlHudEnabled=true;state.controlHudHorizontal=false;
+    state.controlHudHorizontal=false;state.drawers={};state.drawerOffsets={};
     state.worldMarkerDistance=state.worldTrailDistance=1.0f;
     state.presetsEnabled=false;state.quickCloseMenu=false;state.shortcuts={};
     std::ifstream fileInput(directory / "settings.txt");
@@ -106,6 +106,13 @@ void AppSettings::Load(const std::filesystem::path& directory, std::vector<TacoP
             if(std::isfinite(x)&&std::isfinite(y)) {
                 auto& hud=kind=="infoHud" ? state.infoHud : kind=="copyHud" ? state.copyHud : kind=="checkpointHud" ? state.checkpointHud : state.resetHud;hud={saved,x,y};
             }
+        } else if(kind=="drawer") {
+            int index=0,edge=0;bool enabled=false,hover=true;
+            if((input>>index>>enabled>>edge>>hover)&&index>=0&&index<3&&edge>=0&&edge<4)
+                state.drawers[index]={enabled,static_cast<DrawerEdge>(edge),hover};
+        } else if(kind=="drawerOffset") {
+            int edge=0;float value=0;
+            if((input>>edge>>value)&&edge>=0&&edge<4&&std::isfinite(value))state.drawerOffsets[edge]=std::clamp(value,-1.0f,1.0f);
         } else if (kind == "category") {
             std::string file, key; bool visible;
             if (!(input >> std::quoted(file) >> key >> visible)) continue;
@@ -113,7 +120,7 @@ void AppSettings::Load(const std::filesystem::path& directory, std::vector<TacoP
         } else if (kind == "nestingStyle") {
             int value=0;
             if (!(input >> value)) continue;
-            state.nestingStyle=value==1 ? NestingStyle::Taco : NestingStyle::Taquito;
+            state.nestingStyle=value>=0&&value<=2?static_cast<NestingStyle>(value):NestingStyle::Taquito;
         } else if (kind == "mapTrailStyle") {
             int value=0;if(!(input>>value)) continue;
             state.mapTrailStyle=value==1 ? MapTrailStyle::BlishHUD : MapTrailStyle::Taco;
@@ -158,7 +165,6 @@ void AppSettings::Load(const std::filesystem::path& directory, std::vector<TacoP
             else if (kind == "searchEnabled") state.searchEnabled=value;
             else if (kind == "filterByMap") state.filterByMap=value;
             else if (kind == "luaScriptAlerts") state.luaScriptAlerts=value;
-            else if (kind == "controlHudEnabled") state.controlHudEnabled=value;
             else if (kind == "controlHudHorizontal") state.controlHudHorizontal=value;
             else if (kind == "showMarkerInfo") state.showMarkerInfo = value;
             else if (kind == "autoTriggerPieUIMaps") state.autoTriggerPieUIMaps = value;
@@ -220,7 +226,9 @@ void AppSettings::Save(const std::filesystem::path& directory, const std::vector
     output << "searchEnabled " << settings.searchEnabled << '\n';
     output << "filterByMap " << settings.filterByMap << '\n';
     output << "luaScriptAlerts " << settings.luaScriptAlerts << "\nworldVerticalOffset " << settings.worldVerticalOffset << '\n';
-    output << "controlHudEnabled " << settings.controlHudEnabled << "\ncontrolHudHorizontal " << settings.controlHudHorizontal << '\n';
+    output << "controlHudHorizontal " << settings.controlHudHorizontal << '\n';
+    for(size_t i=0;i<settings.drawers.size();++i){const auto&d=settings.drawers[i];output<<"drawer "<<i<<' '<<d.enabled<<' '<<static_cast<int>(d.edge)<<' '<<d.hover<<'\n';}
+    for(size_t i=0;i<settings.drawerOffsets.size();++i)output<<"drawerOffset "<<i<<' '<<settings.drawerOffsets[i]<<'\n';
     output << "worldMarkerDistance " << settings.worldMarkerDistance << "\nworldTrailDistance " << settings.worldTrailDistance << '\n';
     output << "world " << settings.world << "\nmini " << settings.mini << "\nbig " << settings.big << '\n';
     output << "miniIconSize " << settings.miniIconSize << "\nminiTrailSize " << settings.miniTrailSize << '\n';

@@ -9,7 +9,26 @@
 #include <unordered_set>
 
 namespace MarkerActions {
+inline void PopulateAchievement(TacoPack::Style& style) {
+    auto value=[&](const char* name) {
+        const auto it=style.attributes.find(name);return it==style.attributes.end()?std::string{}:it->second;
+    };
+    // Empty/zero ID clears a rule; empty bit selects the whole achievement, never bit zero.
+    style.achievementId=0;style.achievementBit=-1;
+    const auto idText=value("achievementid");const auto id=AttributeNumbers::Trim(idText);
+    uint32_t achievement=0;
+    if(!id.empty()&&AttributeNumbers::Unsigned(id,achievement)&&achievement<=static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
+        style.achievementId=achievement;
+    const auto bitText=value("achievementbit");auto bit=AttributeNumbers::Trim(bitText);
+    if(!bit.empty()) {
+        if(bit.front()=='+')bit.remove_prefix(1);
+        int32_t index=-1;const auto parsed=std::from_chars(bit.data(),bit.data()+bit.size(),index);
+        if(parsed.ec==std::errc{}&&parsed.ptr==bit.data()+bit.size()&&index>=-1)style.achievementBit=index;
+        else style.achievementId=0;
+    }
+}
 inline void Populate(TacoPack::Style& style) {
+    PopulateAchievement(style);
     auto value=[&](const char* name) {
         auto it=style.attributes.find(name);
         return it==style.attributes.end() ? std::string{} : it->second;
@@ -75,7 +94,7 @@ inline void Populate(TacoPack::Style& style) {
     CheckpointAttributes::Populate(style);
 }
 inline bool Actionable(const TacoPack::Style& s) {
-    return !s.resetGuids.empty() || (!s.cpFinish && !s.cpReset.empty() && s.cpResetActivationAllowed) || !s.copy.empty() || !s.showCategory.empty() || !s.hideCategory.empty() || !s.toggleCategory.empty() ||
+    return s.achievementId>0 || !s.resetGuids.empty() || (!s.cpFinish && !s.cpReset.empty() && s.cpResetActivationAllowed) || !s.copy.empty() || !s.showCategory.empty() || !s.hideCategory.empty() || !s.toggleCategory.empty() ||
         s.behavior==1 || s.behavior==2 || s.behavior==3 || s.behavior==4 || s.behavior==6 || s.behavior==7 || s.behavior==101;
 }
 inline std::string Message(const std::string& text,const std::string& custom) {
@@ -105,7 +124,9 @@ class Proximity {
 public:
     void Reset() {inside_.clear();infoInside_.clear();map_=0;baseline_=false;}
     bool IsInfoInside(const TacoPack::Marker* marker) const {return infoInside_.count(marker)!=0;}
-    Selection Update(const std::vector<TacoPack::Pack>& packs,uint32_t map,TacoPack::Vec3 player,bool active,bool (*visible)(const TacoPack::Marker&)=nullptr) {
+    // The callback is logical eligibility, never artwork/per-view visibility.
+    // Info uses infoRange; action/copy/auto entry use triggerRange in meters.
+    Selection Update(const std::vector<TacoPack::Pack>& packs,uint32_t map,TacoPack::Vec3 player,bool active,bool (*eligible)(const TacoPack::Marker&)=nullptr) {
         Selection selected;
         if(!active || !map) {Reset();return selected;}
         if(map_!=map) {Reset();map_=map;}
@@ -116,7 +137,7 @@ public:
         std::unordered_set<const TacoPack::Marker*> infoInside;
         double infoDistance=std::numeric_limits<double>::infinity(),copyDistance=infoDistance,autoDistance=infoDistance,actionDistance=infoDistance;
         for(const auto& pack:packs) for(const auto& marker:pack.markers) {
-            if(marker.map!=map || (marker.style.info.empty() && !Actionable(marker.style)) || !TacoPack::IsVisible(marker.category) || (visible && !visible(marker))) continue;
+            if(marker.map!=map || (marker.style.info.empty() && !Actionable(marker.style)) || !TacoPack::IsVisible(marker.category) || (eligible && !eligible(marker))) continue;
             const double x=static_cast<double>(marker.position.x)-player.x,y=static_cast<double>(marker.position.y)-player.y,z=static_cast<double>(marker.position.z)-player.z;
             const double distance=x*x+y*y+z*z,range=marker.style.triggerRange,infoRange=marker.style.infoRange;
             if(!std::isfinite(distance)) continue;

@@ -1,5 +1,6 @@
 #pragma once
 #include "../Core/MarkerPack.h"
+#include "../Core/TextureMemory.h"
 #include "../mumble/Mumble.h"
 #include "../nexus/Nexus.h"
 #include <memory>
@@ -29,11 +30,19 @@ public:
         bool screenOverlays=true;
         bool cachedTexturesOnly=false;
         Quad worldQuad=nullptr;
+        // Normal Nexus load pass only. Never changes an already-published SRV.
+        bool prepareMipmaps=false;
     };
     bool Initialize(AddonAPI_t* api);
     bool IsReady() const { return device_.Get() != nullptr; }
     size_t WorldTrailSegments() const { return worldTrailSegments_; }
     size_t CachedTextures() const { return images_.size(); }
+    size_t UniqueTextures() const { return uniqueTextures_; }
+    size_t SharedTextures() const { return sharedTextures_; }
+    size_t MipmappedTextures() const { return mipmappedTextures_; }
+    uint64_t TextureBytes() const { return textureBytes_; }
+    uint64_t TextureBytesSaved() const { return textureBytesSaved_; }
+    uint64_t MipmapFallbacks() const { return mipmapFallbacks_; }
     size_t PendingTextures() const { return pendingTextures_.size(); }
     uint64_t TextureLoads() const { return textureLoads_; }
     uint64_t TextureFailures() const { return textureFailures_; }
@@ -60,12 +69,24 @@ private:
     static void BeginMapSampler(const ImDrawList*,const ImDrawCmd*);
     static void EndMapSampler(const ImDrawList*,const ImDrawCmd*);
     void ClearTextures(const char* reason);
-    struct Image { Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view; int width = 0, height = 0; uint32_t mapColor = 0; };
+    struct Image {
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+        int width=0,height=0;
+        uint32_t mapColor=0;
+        uint64_t bytes=0;
+        unsigned mipLevels=1;
+    };
     Image* Texture(const TacoPack::Pack& pack, const std::string& name);
     AddonAPI_t* api_ = nullptr;
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> mapSampler_,savedMapSampler_;
-    std::unordered_map<std::string, Image> images_;
+    std::unordered_map<std::string,std::shared_ptr<Image>> images_;
+    // Weak indexes do not extend texture lifetime or retain raw image buffers.
+    std::unordered_map<std::string,std::weak_ptr<Image>> encodedImages_,pixelImages_;
+    TextureMemory::Digests digests_;
+    bool mipmapsSupported_=false,prepareMipmaps_=false;
+    size_t uniqueTextures_=0,sharedTextures_=0,mipmappedTextures_=0;
+    uint64_t textureBytes_=0,textureBytesSaved_=0,mipmapFallbacks_=0;
     struct TextureRequest { std::filesystem::path pack; std::string name,key; };
     std::deque<TextureRequest> pendingTextures_;
     std::unordered_set<std::string> pendingTextureKeys_;

@@ -223,6 +223,7 @@ void GroundRibbon(ImDrawList* draw, const Projection& proj, Vec3 avatar, Vec3 a,
 bool Renderer::Initialize(AddonAPI_t* api) {
     api_=api; auto* swap = static_cast<IDXGISwapChain*>(api->SwapChain);
     if(!swap || FAILED(swap->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(device_.GetAddressOf())))) return false;
+    digests_.Open();mipmapsSupported_=TextureMemory::SupportsMipmaps(device_.Get());
     D3D11_SAMPLER_DESC sampler{};
     sampler.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sampler.AddressU=D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -255,59 +256,84 @@ void Renderer::EndMapSampler(const ImDrawList*,const ImDrawCmd* command) {
 
 void Renderer::ClearTextures(const char* reason) {
     if(!images_.empty()) { ++textureClears_; textureClearReason_=reason; }
-    images_.clear(); pendingTextures_.clear(); pendingTextureKeys_.clear();
+    images_.clear();encodedImages_.clear();pixelImages_.clear();
+    uniqueTextures_=sharedTextures_=mipmappedTextures_=0;textureBytes_=textureBytesSaved_=0;
+    pendingTextures_.clear(); pendingTextureKeys_.clear();
 }
 void Renderer::RequestTextureClear() { clearTexturesNextFrame_ = true; }
-void Renderer::Shutdown() { ClearTextures("shutdown"); savedMapSampler_.Reset(); mapSampler_.Reset(); device_.Reset(); api_=nullptr; }
-Renderer::Image* Renderer::Texture(const TacoPack::Pack& pack, const std::string& name) {
-    if (!device_ || name.empty()) return nullptr;
-    auto key=pack.path.string()+"|"+name; auto found=images_.find(key); if(found!=images_.end()) return found->second.view ? &found->second : nullptr;
-    // A game-stage callback must never open archives, decode images or upload textures.
+void Renderer::Shutdown() { ClearTextures("shutdown"); digests_.Reset(); savedMapSampler_.Reset(); mapSampler_.Reset(); device_.Reset(); api_=nullptr; }
+Renderer::Image* Renderer::Texture(const TacoPack::Pack& pack,const std::string& name) {
+    if(!device_||name.empty())return nullptr;
+    const auto key=pack.path.string()+"|"+name;
+    if(const auto it=images_.find(key);it!=images_.end())return it->second.get();
+    // The game-stage callback is cache-only: no archives, decoding, hashing or uploads.
     if(cachedTexturesOnly_) {
         if(pendingTextureKeys_.insert(key).second)pendingTextures_.push_back({pack.path,name,key});
         return nullptr;
     }
-    if (newTexturesThisFrame_ >= 2) return nullptr;
+    if(newTexturesThisFrame_>=2)return nullptr;
     ++newTexturesThisFrame_;
-    const auto loadStart=std::chrono::steady_clock::now();
-    Image image;
+    const auto started=std::chrono::steady_clock::now();
+    std::shared_ptr<Image> image;
+    bool reused=false;
     std::vector<unsigned char> bytes;
-    if (TacoPack::ExtractAsset(pack.path,name,bytes)) {
-        Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
-        Microsoft::WRL::ComPtr<IWICStream> stream;
-        Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
-        Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
-        Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
-        // WIC COM initialization is per-thread; Nexus's render thread may not initialize COM.
-        const HRESULT init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-        if(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory))) &&
-           SUCCEEDED(factory->CreateStream(&stream)) &&
-           SUCCEEDED(stream->InitializeFromMemory(bytes.data(),static_cast<DWORD>(bytes.size()))) &&
-           SUCCEEDED(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,&decoder)) &&
-           SUCCEEDED(decoder->GetFrame(0,&frame)) && SUCCEEDED(factory->CreateFormatConverter(&converter)) &&
-           SUCCEEDED(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom))) {
-            UINT w=0,h=0; converter->GetSize(&w,&h);
-            if(w && h && w<=4096 && h<=4096) {
-                std::vector<unsigned char> pixels(static_cast<size_t>(w)*h*4);
-                if(SUCCEEDED(converter->CopyPixels(nullptr,w*4,static_cast<UINT>(pixels.size()),pixels.data()))) {
-                    D3D11_TEXTURE2D_DESC desc{}; desc.Width=w; desc.Height=h; desc.MipLevels=1; desc.ArraySize=1;
-                    desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM; desc.SampleDesc.Count=1; desc.Usage=D3D11_USAGE_IMMUTABLE; desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-                    D3D11_SUBRESOURCE_DATA data{}; data.pSysMem=pixels.data(); data.SysMemPitch=w*4;
-                    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
-                    if(SUCCEEDED(device_->CreateTexture2D(&desc,&data,&texture)) && SUCCEEDED(device_->CreateShaderResourceView(texture.Get(),nullptr,&image.view))) {
-                        image.width=static_cast<int>(w); image.height=static_cast<int>(h);
-                        image.mapColor=MapTrailVisuals::SampleColor(pixels.data(),static_cast<size_t>(w)*h);
+    if(TacoPack::ExtractAsset(pack.path,name,bytes)) {
+        const auto encoded=digests_.Hash(bytes.data(),bytes.size());
+        if(!encoded.empty()) {
+            const auto found=encodedImages_.find(encoded);
+            if(found!=encodedImages_.end()){image=found->second.lock();reused=bool(image);}
+        }
+        if(!image) {
+            Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+            Microsoft::WRL::ComPtr<IWICStream> stream;
+            Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+            Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
+            Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+            const HRESULT init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+            if(bytes.size()<=std::numeric_limits<DWORD>::max()&&
+               SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))&&
+               SUCCEEDED(factory->CreateStream(&stream))&&
+               SUCCEEDED(stream->InitializeFromMemory(bytes.data(),static_cast<DWORD>(bytes.size())))&&
+               SUCCEEDED(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,&decoder))&&
+               SUCCEEDED(decoder->GetFrame(0,&frame))&&SUCCEEDED(factory->CreateFormatConverter(&converter))&&
+               SUCCEEDED(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom))) {
+                UINT w=0,h=0;converter->GetSize(&w,&h);
+                if(w&&h&&w<=4096&&h<=4096) {
+                    std::vector<unsigned char> pixels(static_cast<size_t>(w)*h*4);
+                    if(SUCCEEDED(converter->CopyPixels(nullptr,w*4,static_cast<UINT>(pixels.size()),pixels.data()))) {
+                        const auto digest=digests_.Hash(pixels.data(),pixels.size());
+                        const auto pixelKey=digest.empty()?std::string{}:std::to_string(w)+"x"+std::to_string(h)+":"+digest;
+                        if(!pixelKey.empty()) {
+                            const auto found=pixelImages_.find(pixelKey);
+                            if(found!=pixelImages_.end()){image=found->second.lock();reused=bool(image);}
+                        }
+                        if(!image) {
+                            auto upload=TextureMemory::Create(device_.Get(),pixels.data(),w,h,prepareMipmaps_&&mipmapsSupported_);
+                            if(upload.view) {
+                                image=std::make_shared<Image>();image->view=std::move(upload.view);
+                                image->width=static_cast<int>(w);image->height=static_cast<int>(h);
+                                image->bytes=upload.bytes;image->mipLevels=upload.levels;
+                                image->mapColor=MapTrailVisuals::SampleColor(pixels.data(),static_cast<size_t>(w)*h);
+                                ++textureLoads_;++uniqueTextures_;textureBytes_+=image->bytes;
+                                if(image->mipLevels>1)++mipmappedTextures_;
+                                else if(prepareMipmaps_&&(w>1||h>1))++mipmapFallbacks_;
+                                if(!pixelKey.empty())pixelImages_[pixelKey]=image;
+                            }
+                        }
                     }
                 }
             }
+            if(SUCCEEDED(init))CoUninitialize();
         }
-        if(SUCCEEDED(init)) CoUninitialize();
+        if(image&&!encoded.empty())encodedImages_[encoded]=image;
     }
-    if(image.view)++textureLoads_;else ++textureFailures_;
-    lastTextureLoadMs_=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-loadStart).count();
+    if(reused){++sharedTextures_;textureBytesSaved_+=image->bytes;}
+    if(!image)++textureFailures_;
+    lastTextureLoadMs_=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
     maxTextureLoadMs_=std::max(maxTextureLoadMs_,lastTextureLoadMs_);
-    auto [it,inserted]=images_.emplace(key,std::move(image)); return it->second.view ? &it->second : nullptr;
+    auto* result=image.get();images_.emplace(key,std::move(image));return result;
 }
+
 void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data* m,
                     const Mumble::Identity* identity, bool world, bool mini, bool big,
                     float miniIconSize, float bigIconSize, float miniTrailSize, float bigTrailSize,
@@ -329,6 +355,7 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
         // has consumed its earlier draw list. Do not use a previous map's cache.
         if(clearTexturesNextFrame_ || map!=lastMap_)return;
     } else {
+        prepareMipmaps_=worldPass&&worldPass->prepareMipmaps;
         newTexturesThisFrame_=0;
         if(clearTexturesNextFrame_) { ClearTextures("pack reload"); clearTexturesNextFrame_=false; }
         if(map!=lastMap_ || (!map && !images_.empty())) { ClearTextures(map ? "map changed" : "map unavailable"); lastMap_=map; }

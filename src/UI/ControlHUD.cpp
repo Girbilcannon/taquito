@@ -1,4 +1,5 @@
 #include "ControlHUD.h"
+#include "EdgeDrawers.h"
 #include "../Core/AppSettings.h"
 #include "../Core/PieUIBridge.h"
 #include "../imgui/imgui.h"
@@ -116,40 +117,48 @@ bool Panel(const Style& skin,const char* name,bool& visible,float& scale,bool wo
     ImGui::PushID(name);ImGui::BeginGroup();
     const float x=ImGui::GetCursorPosX(),top=ImGui::GetCursorPosY();
     const float checkboxWidth=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize("Visibility").x;
-    const float width=world?4*DialWidth+3*ImGui::GetStyle().ItemSpacing.x:std::max(DialWidth,checkboxWidth);
+    const float width=world?5*DialWidth+4*ImGui::GetStyle().ItemSpacing.x:2*DialWidth+ImGui::GetStyle().ItemSpacing.x;
     if(horizontal){ImGui::Dummy({width,0});ImGui::SetCursorPosY(top);ImGui::SetCursorPosX(x+(width-ImGui::CalcTextSize(name).x)*.5f);}
     Heading(skin,name);
     if(horizontal)ImGui::SetCursorPosX(x+(width-checkboxWidth)*.5f);
     bool changed=ImGui::Checkbox("Visibility",&visible);
     if(horizontal) {
-        ImGui::SetCursorPosX(x+(world?0:(width-DialWidth)*.5f));
+        ImGui::SetCursorPosX(x);
         if(world){changed|=Dial(skin,"Marker\nDistance",settings.worldMarkerDistance,4,true);ImGui::SameLine();
             changed|=Dial(skin,"Trail\nDistance",settings.worldTrailDistance,4,true);ImGui::SameLine();}
-        changed|=Dial(skin,"Marker\nScale",scale,3);
+        changed|=Dial(skin,"Marker\nScale",scale,3);ImGui::SameLine();
+        float& trail=world?settings.worldTrailSize:std::string(name)=="Full Map"?settings.bigTrailSize:settings.miniTrailSize;
+        changed|=Dial(skin,"Trail\nWidth",trail,3);
         if(world){ImGui::SameLine();changed|=Dial(skin,"Vertical\nOffset",settings.worldVerticalOffset,2,false,-2,0,"%.2f m");}
     } else {
         if(world){changed|=Slider("Marker Distance",settings.worldMarkerDistance,4,true);changed|=Slider("Trail Distance",settings.worldTrailDistance,4,true);}
         changed|=Slider("Marker Scale",scale,3);
+        float& trail=world?settings.worldTrailSize:std::string(name)=="Full Map"?settings.bigTrailSize:settings.miniTrailSize;
+        changed|=Slider("Trail Width",trail,3);
         if(world)changed|=Slider("Vertical Offset",settings.worldVerticalOffset,2,false,-2,0,"%.2f m");
     }
     ImGui::EndGroup();ImGui::PopID();return changed;
 }
 }
-void ControlHUD::Toggle(){if(AppSettings::Get().controlHudEnabled){shown=!shown;dragging=false;}}
-void ControlHUD::Close(){shown=false;dragging=false;}
-bool ControlHUD::IsOpen(){return shown;}
+void ControlHUD::Toggle(){EdgeDrawers::Toggle(EdgeDrawers::Id::ControlHUD,shown);dragging=false;}
+void ControlHUD::Close(){shown=false;dragging=false;EdgeDrawers::Close(EdgeDrawers::Id::ControlHUD);}
+bool ControlHUD::IsOpen(){return EdgeDrawers::Enabled(EdgeDrawers::Id::ControlHUD)?EdgeDrawers::IsOpen(EdgeDrawers::Id::ControlHUD):shown;}
 void ControlHUD::Render(void (*save)()) {
-    auto& settings=AppSettings::Get();if(!settings.controlHudEnabled){Close();return;}if(!shown)return;
+    auto& settings=AppSettings::Get();const auto drawerId=EdgeDrawers::Id::ControlHUD;
+    const bool drawer=EdgeDrawers::Enabled(drawerId);
+    if(!EdgeDrawers::Prepare(drawerId,shown))return;
     Style style;
     const auto screen=ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos({30,120},ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints({0,0},{std::max(1.0f,screen.x),std::max(1.0f,screen.y)});
-    const bool visible=ImGui::Begin("Taquito Control HUD##Taquito",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoMove);
+    if(!drawer){ImGui::SetNextWindowPos({30,120},ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSizeConstraints({0,0},{std::max(1.0f,screen.x),std::max(1.0f,screen.y)});}
+    const bool visible=ImGui::Begin(EdgeDrawers::Title(drawerId,"Taquito Control HUD##Taquito"),nullptr,EdgeDrawers::Flags(drawerId)|ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoMove);
+    EdgeDrawers::Clip(drawerId);
     // Keep this HUD's typography/layout independent of Nexus global font scaling.
     const float fontScale=ImGui::GetFont()->FontSize*ImGui::GetIO().FontGlobalScale;
     ImGui::SetWindowFontScale(fontScale>0?14.0f/fontScale:1);
     if(visible) {
-        const bool horizontal=settings.controlHudHorizontal&&screen.x>=720;
+        const bool horizontalWanted=drawer?static_cast<int>(EdgeDrawers::Config(drawerId).edge)>=2:settings.controlHudHorizontal;
+        const bool horizontal=horizontalWanted&&(drawer?EdgeDrawers::Limit(drawerId).x:screen.x)>=980;
         if(horizontal)ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{10,3});
         const float top=ImGui::GetCursorScreenPos().y;
         auto* draw=ImGui::GetWindowDrawList();
@@ -167,15 +176,20 @@ void ControlHUD::Render(void (*save)()) {
         }
         if(changed&&save)save();
         // Drag unused background/heading space; widgets keep their normal input.
-        if(ImGui::IsWindowHovered()&&!ImGui::IsAnyItemHovered()&&!ImGui::IsAnyItemActive()&&ImGui::IsMouseClicked(0))dragging=true;
+        if(!drawer&&ImGui::IsWindowHovered()&&!ImGui::IsAnyItemHovered()&&!ImGui::IsAnyItemActive()&&ImGui::IsMouseClicked(0))dragging=true;
         if(!ImGui::IsMouseDown(0))dragging=false;
-        if(dragging){const auto p=ImGui::GetWindowPos(),d=ImGui::GetIO().MouseDelta;ImGui::SetWindowPos({p.x+d.x,p.y+d.y});}
+        if(!drawer&&dragging){const auto p=ImGui::GetWindowPos(),d=ImGui::GetIO().MouseDelta;ImGui::SetWindowPos({p.x+d.x,p.y+d.y});}
         if(ImGui::BeginPopupContextWindow("##ControlHUDMenu",ImGuiPopupFlags_MouseButtonRight)){
+            if(ImGui::MenuItem("Reset scales to 1.00x")){
+                settings.worldIconSize=settings.worldTrailSize=settings.bigIconSize=settings.bigTrailSize=settings.miniIconSize=settings.miniTrailSize=1;
+                settings.worldMarkerDistance=settings.worldTrailDistance=1;if(save)save();
+            }
             if(ImGui::MenuItem("Close"))Close();
             ImGui::EndPopup();
         }
     }
     const auto p=ImGui::GetWindowPos(),size=ImGui::GetWindowSize();
-    ImGui::SetWindowPos({std::clamp(p.x,0.0f,std::max(0.0f,screen.x-size.x)),std::clamp(p.y,0.0f,std::max(0.0f,screen.y-size.y))});
+    if(!drawer)ImGui::SetWindowPos({std::clamp(p.x,0.0f,std::max(0.0f,screen.x-size.x)),std::clamp(p.y,0.0f,std::max(0.0f,screen.y-size.y))});
+    EdgeDrawers::Finish(drawerId,shown);
     ImGui::End();
 }

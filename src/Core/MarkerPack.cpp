@@ -197,6 +197,8 @@ void Categories(Pack& pack, Node* parent, Category* root, const std::string& pre
         if (auto s = A(n, "DisplayName"); !s.empty()) current->name = s;
         Apply(current->style, n);
         for(Attr* a=n->first_attribute();a;a=a->next_attribute()) {
+            if(Eq(a->name(),"achievementid")){current->ownAchievementId=true;current->ownAchievementRule=true;}
+            if(Eq(a->name(),"achievementbit")){current->ownAchievementBit=true;current->ownAchievementRule=true;}
             if(Eq(a->name(),"copy")) current->copyText=a->value();
             if(Eq(a->name(),"copy-message")) current->copyMessage=a->value();
         }
@@ -205,6 +207,18 @@ void Categories(Pack& pack, Node* parent, Category* root, const std::string& pre
         current->separator = B(n,"isSeparator",current->separator);
         Categories(pack, n, current, key);
     }
+}
+// Resolve only the API fields after every category XML document has been read.
+// A parent declared/updated in a later document must still reach earlier children.
+// Other style/position/texture handling is intentionally not changed here.
+void ResolveAchievements(Category& category,const Style& parent) {
+    for(const auto& field:{std::pair{"achievementid",category.ownAchievementId},std::pair{"achievementbit",category.ownAchievementBit}})if(!field.second) {
+        const auto found=parent.attributes.find(field.first);
+        if(found==parent.attributes.end())category.style.attributes.erase(field.first);
+        else category.style.attributes[field.first]=found->second;
+    }
+    MarkerActions::PopulateAchievement(category.style);
+    for(auto& child:category.children)ResolveAchievements(*child,category.style);
 }
 // Match POIs and trails to categories, then resolve only their archive asset paths.
 void Entries(Pack& pack, mz_zip_archive& zip, const ZipIndex& index, Node* root, const std::string& xmlName,
@@ -298,7 +312,9 @@ void Load(const std::filesystem::path& path, Pack& pack, std::unordered_set<std:
         docs.push_back({name, std::string(data.begin(), data.end())});
     }
     std::unordered_map<std::string, Category*> categoryFallbacks;
-    for (int pass = 0; pass < 2; ++pass) for (auto& doc : docs) {
+    for (int pass = 0; pass < 2; ++pass) {
+      if(pass==1)for(auto& category:pack.root.children)ResolveAchievements(*category,pack.root.style);
+      for (auto& doc : docs) {
         std::vector<char> mutableXml(doc.text.begin(), doc.text.end()); mutableXml.push_back(0);
         try {
             rapidxml::xml_document<> parsed; parsed.parse<0>(mutableXml.data());
@@ -309,6 +325,7 @@ void Load(const std::filesystem::path& path, Pack& pack, std::unordered_set<std:
                 else Entries(pack, zip, index, root, doc.name, categoryFallbacks, seenGuids);
             }
         } catch (const rapidxml::parse_error&) { pack.diagnostics.push_back("Bad XML: " + doc.name); }
+      }
     }
     DetectLua(pack);
     mz_zip_reader_end(&zip);

@@ -128,7 +128,7 @@ void MarkerInteractions::Render(const std::vector<TacoPack::Pack>& packs,const M
     const bool active=enabled && mumble && mumble->UITick && mumble->Context.MapID &&
         mumble->Context.IsGameFocused && !mumble->Context.IsMapOpen;
     const TacoPack::Vec3 player=mumble ? TacoPack::Vec3{mumble->AvatarPosition.X,mumble->AvatarPosition.Y,mumble->AvatarPosition.Z} : TacoPack::Vec3{};
-    const auto selection=proximity.Update(packs,mumble ? mumble->Context.MapID : 0,player,active,static_cast<bool (*)(const TacoPack::Marker&)>(AttributeRuntime::Visible));
+    const auto selection=proximity.Update(packs,mumble ? mumble->Context.MapID : 0,player,active,AttributeRuntime::InteractionAvailable);
     if(active) for(auto it=dismissed.begin();it!=dismissed.end();) {
         if(!proximity.IsInfoInside(*it)) it=dismissed.erase(it);else ++it;
     }
@@ -141,7 +141,7 @@ void MarkerInteractions::Render(const std::vector<TacoPack::Pack>& packs,const M
     const bool checkpointHandled=mayActivate && interact && CheckpointRuntime::Act(checkpoint);
     bool categoriesChanged=false;
     const auto activate=[&](const TacoPack::Marker* marker,bool automatic) {
-        if(!marker || !AttributeRuntime::Visible(*marker))return;
+        if(!marker || !AttributeRuntime::InteractionAvailable(*marker))return;
         if(marker->style.cpFinish&&!marker->style.cpReset.empty())return;
         // Category actions and behavior activation are independent of clipboard policy.
         if(mayCopy && !marker->style.copy.empty() && (!automatic ||
@@ -166,8 +166,8 @@ void MarkerInteractions::Render(const std::vector<TacoPack::Pack>& packs,const M
     if(mayActivate) for(const auto* marker:selection.entered)
         if(!interact || marker!=selection.action)activate(marker,true);
     AttributeRuntime::EndActivationBatch();
-    const auto* info=active && settings.showMarkerInfo && selection.info && AttributeRuntime::Visible(*selection.info) && !dismissed.count(selection.info) ? selection.info : nullptr;
-    const auto* copy=mayCopy && selection.copy && AttributeRuntime::Visible(*selection.copy) ? selection.copy : nullptr;
+    const auto* info=active && settings.showMarkerInfo && selection.info && AttributeRuntime::InteractionAvailable(*selection.info) && !dismissed.count(selection.info) ? selection.info : nullptr;
+    const auto* copy=mayCopy && selection.copy && AttributeRuntime::InteractionAvailable(*selection.copy) ? selection.copy : nullptr;
     const auto display=ImGui::GetIO().DisplaySize;
     if(info && checkpoint.key.empty() && display.x>0 && display.y>0) DrawInfoHud(info,display);
     if(!checkpoint.key.empty() && checkpoint.key!=dismissedCheckpoint && display.x>0 && display.y>0) {

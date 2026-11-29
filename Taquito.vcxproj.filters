@@ -28,6 +28,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\Entry.cpp" />
+    <ClCompile Include="src\Core\MenuState.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\Core\PieUIBridge.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\Core\Presets.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\UI\ShortcutSettings.cpp"><Filter>UI</Filter></ClCompile>
@@ -35,6 +36,9 @@
     <ClCompile Include="src\UI\PresetsWindow.cpp"><Filter>UI</Filter></ClCompile>
     <ClCompile Include="src\Core\PathingState.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\Core\ApiKeyStorage.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="src\Core\AccountApi.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="src\Core\AchievementRuntime.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="src\Core\AccountApiHttp.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\Core\AttributeRuntime.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\Core\CheckpointRuntime.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\UI\MarkerInteractions.cpp"><Filter>UI</Filter></ClCompile>
@@ -77,12 +81,17 @@
     <ClInclude Include="src\Core\AppRuntime.h">
       <Filter>Core</Filter>
     </ClInclude>
+    <ClInclude Include="src\Core\MenuState.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="src\Core\ApiKeyStorage.h">
       <Filter>Core</Filter>
     </ClInclude>
+    <ClInclude Include="src\Core\AccountApi.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\Core\AchievementRuntime.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\Core\AccountApiHttp.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="src\Core\AppSettings.h">
       <Filter>Core</Filter>
     </ClInclude>
+    <ClInclude Include="src\Core\TextureMemory.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="src\Core\MarkerPack.h">
       <Filter>Core</Filter>
     </ClInclude>
@@ -97,6 +106,7 @@
     <ClInclude Include="src\Core\AtomicFile.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="src\Core\AddonLifetime.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="src\UI\HudPlacement.h"><Filter>UI</Filter></ClInclude>
+    <ClInclude Include="src\UI\EdgeDrawers.h"><Filter>UI</Filter></ClInclude>
     <ClInclude Include="src\UI\ControlHUD.h"><Filter>UI</Filter></ClInclude>
     <ClInclude Include="src\UI\PieUITheme.h"><Filter>UI</Filter></ClInclude>
     <ClInclude Include="src\UI\MapTrailRibbon.h"><Filter>UI</Filter></ClInclude>

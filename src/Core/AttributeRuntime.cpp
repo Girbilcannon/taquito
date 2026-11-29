@@ -2,6 +2,7 @@
 #include "AttributeRuntime.h"
 #include "AtomicFile.h"
 #include "CheckpointRuntime.h"
+#include "AchievementRuntime.h"
 #include "../third_party/jsonxx.h"
 #include <algorithm>
 #include <array>
@@ -103,6 +104,7 @@ std::string AttributeRuntime::CanonicalGuid(const std::string& text) {
     for(unsigned char c:bytes){result+=digits[c>>4];result+=digits[c&15];}return result;
 }
 void AttributeRuntime::Initialize(const std::filesystem::path& directory) {
+    AchievementRuntime::Clear();
     stateFile=directory/"behavior-state.json";timers.clear();mapState.clear();instanceState.clear();animations.clear();
     batchDepth=0;persistenceDirty=false;
     currentMap=0;currentCharacter.clear();utc=0;clockSeconds=0;currentMount=-1;
@@ -139,12 +141,15 @@ bool AttributeRuntime::MountAllowed(const TacoPack::Style& style) {
     return !style.mountRestricted||(currentMount>=0&&currentMount<11&&(style.mounts&(1u<<currentMount)));
 }
 bool AttributeRuntime::Available(const TacoPack::Marker& marker) {
-    if(!TacoPack::IsVisible(marker.category)||!MountAllowed(marker.style))return false;
+    if(!TacoPack::IsVisible(marker.category)||!MountAllowed(marker.style)||
+       (marker.style.achievementId&&AchievementRuntime::Hidden(marker)))return false;
     if(marker.style.behavior<=0 || !TacoPack::SupportedBehavior(marker.style.behavior))return true;
     return Activated(marker)==marker.style.invertBehavior;
 }
-bool AttributeRuntime::Available(const TacoPack::Trail& trail) {return TacoPack::IsVisible(trail.category)&&MountAllowed(trail.style);}
-bool AttributeRuntime::Visible(const TacoPack::Marker& marker) {return Available(marker)&&CheckpointRuntime::Visible(marker);}
+bool AttributeRuntime::Available(const TacoPack::Trail& trail) {return TacoPack::IsVisible(trail.category)&&MountAllowed(trail.style)&&
+    (!trail.style.achievementId||!AchievementRuntime::Hidden(trail));}
+bool AttributeRuntime::InteractionAvailable(const TacoPack::Marker& marker) {return Available(marker)&&CheckpointRuntime::Visible(marker);}
+bool AttributeRuntime::Visible(const TacoPack::Marker& marker) {return InteractionAvailable(marker);}
 bool AttributeRuntime::Visible(const TacoPack::Trail& trail) {return Available(trail)&&CheckpointRuntime::Visible(trail);}
 bool AttributeRuntime::HasLoadedResetTarget(const TacoPack::Marker&marker,const std::vector<TacoPack::Pack>&packs) {
     for(const auto&pack:packs)for(const auto&target:pack.markers)
@@ -152,6 +157,7 @@ bool AttributeRuntime::HasLoadedResetTarget(const TacoPack::Marker&marker,const 
     return false;
 }
 bool AttributeRuntime::Activate(const TacoPack::Marker& marker,const std::vector<TacoPack::Pack>& packs) {
+    AchievementRuntime::Activate(marker);
     bool changed=false;
     const auto applyCategory=[&](const std::string& text,int action) {
         const auto name=LowerTrim(text);if(name.empty())return;
@@ -183,6 +189,7 @@ bool AttributeRuntime::Activate(const TacoPack::Marker& marker,const std::vector
             if(!target.stateKey.empty()&&requested.count(target.stateKey))resolved.insert(target.stateKey);
         for(const auto&guid:resolved)ClearBehaviorState(guid);
     }
+    changed|=AchievementRuntime::ApplyCompletedSelections();
     EndActivationBatch();return changed;
 }
 bool AttributeRuntime::ClearBehaviorState(const std::string& guid) {

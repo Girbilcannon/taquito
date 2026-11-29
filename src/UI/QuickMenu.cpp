@@ -1,5 +1,6 @@
 #include "PieUITheme.h"
 #include "ControlHUD.h"
+#include "EdgeDrawers.h"
 #include "../Core/AddonLifetime.h"
 #include "QuickMenu.h"
 #include "CategoryMenu.h"
@@ -7,6 +8,8 @@
 #include "MarkerInteractions.h"
 #include "PackBrowserWindow.h"
 #include "SettingsWindow.h"
+#include "../Core/MenuState.h"
+#include "../Core/AchievementRuntime.h"
 #include "ShortcutSettings.h"
 #include "PresetsWindow.h"
 #include "../Core/Presets.h"
@@ -194,12 +197,16 @@ void ReceivePacks() {
     MarkerInteractions::Reset();
     AttributeRuntime::ResetFocus();
     CheckpointRuntime::PrepareReload();
+    AchievementRuntime::Clear();
     packs = std::move(*ready);
     search.dirty=true;
     search.mapIndexDirty=true;
     AppSettings::Load(AppRuntime::GetAddonDirectory(), packs);
     if(!Presets::SetEnabled(AppSettings::Get().presetsEnabled,packs))AppSettings::Get().presetsEnabled=false;
-    Presets::Apply(packs);Presets::Save();
+    Presets::Apply(packs);
+    AchievementRuntime::Load(packs);
+    if(AchievementRuntime::ApplyCompletedSelections()&&Presets::Enabled())Presets::Capture(packs);
+    Presets::Save();
     CheckpointRuntime::Load(packs);
     packCatalog=InstalledPacks::Load(AppRuntime::GetAddonDirectory()/"installed-packs.json");
     packsReady=true;
@@ -211,6 +218,7 @@ void ReceivePacks() {
 }
 // Show XML categories directly; Save stores visibility for the next launch.
 void CategoryChanged() {
+    AchievementRuntime::ApplyCompletedSelections();
     if(packsReady&&Presets::Enabled()){Presets::Capture(packs);Presets::Save();}
     AppSettings::Save(AppRuntime::GetAddonDirectory(),packs);PublishPathingState();
 }
@@ -220,16 +228,22 @@ void DrawMenu() {
     const bool iconToggle=iconToggleRequested.exchange(false,std::memory_order_acq_rel);
     if (normalToggle||iconToggle) {
         const bool sameMouseCycle=leftCycleSeen&&((ShortcutSettings::MousePressed()&1u)||ImGui::GetFrameCount()-lastLeftReleaseFrame<=2);
-        showMenu=iconToggle&&sameMouseCycle ? !menuAtLeftPress : !showMenu;
+        if(EdgeDrawers::Enabled(EdgeDrawers::Id::QuickMenu))EdgeDrawers::Toggle(EdgeDrawers::Id::QuickMenu,showMenu);
+        else showMenu=iconToggle&&sameMouseCycle ? !menuAtLeftPress : !showMenu;
         if(iconToggle)leftCycleSeen=false;
         justOpened=showMenu;
     }
-    if (!showMenu) return;
-    ImGui::SetNextWindowPos(ImGui::GetMousePos(), ImGuiCond_FirstUseEver);
+    const auto drawerId=EdgeDrawers::Id::QuickMenu;const bool drawer=EdgeDrawers::Enabled(drawerId);
+    if(!EdgeDrawers::Prepare(drawerId,showMenu))return;
+    if(!drawer)ImGui::SetNextWindowPos(ImGui::GetMousePos(), ImGuiCond_FirstUseEver);
     const auto screen=ImGui::GetIO().DisplaySize;
     const ImVec2 limit{std::max(1.0f,screen.x-16),std::max(1.0f,screen.y-16)};
-    ImGui::SetNextWindowSizeConstraints({std::min(250.0f,limit.x),0},limit);
-    if (ImGui::Begin("Taquito##menu", &showMenu,ImGuiWindowFlags_AlwaysAutoResize)) {
+    if(!drawer)ImGui::SetNextWindowSizeConstraints({std::min(250.0f,limit.x),0},limit);
+    if (ImGui::Begin(EdgeDrawers::Title(drawerId,"Taquito##menu"), &showMenu,ImGuiWindowFlags_AlwaysAutoResize|EdgeDrawers::Flags(drawerId))) {
+        EdgeDrawers::Clip(drawerId);
+        const bool rememberTree=AppSettings::Get().nestingStyle==AppSettings::NestingStyle::Taquito;
+        if(const auto scroll=MenuState::BeginView(ImGui::GetCurrentWindow()->ID,ImGui::GetFrameCount(),rememberTree&&packsReady&&!loading.load()))
+            ImGui::SetScrollY(*scroll);
         if(AppSettings::Get().searchEnabled) {
             const float controlsWidth=ImGui::GetFrameHeight()*2+ImGui::CalcTextSize("Filters").x+
                 ImGui::GetStyle().ItemInnerSpacing.x+ImGui::GetStyle().ItemSpacing.x*2;
@@ -259,6 +273,7 @@ void DrawMenu() {
         }
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha,ImGui::GetStyle().Alpha*(AppSettings::Get().renderingEnabled?1.0f:.35f));
         for (auto& pack : packs) {
+            MenuState::PackScope rememberedPack(pack.path);
             const bool tree=AppSettings::Get().nestingStyle==AppSettings::NestingStyle::Taquito;
             if(tree) ImGui::PushID(pack.path.string().c_str());
             for (auto& category : pack.root.children)
@@ -266,6 +281,7 @@ void DrawMenu() {
             if(tree) ImGui::PopID();
         }
         ImGui::PopStyleVar();
+        if(rememberTree&&packsReady&&!loading.load())MenuState::EndView(ImGui::GetScrollY());
         ImGui::Separator();
         if (ImGui::MenuItem("Download Marker Packs...")) PackBrowserWindow::Open();
         if (ImGui::MenuItem("Check for pack updates")) OnlinePacks::CheckForUpdates(AppRuntime::GetPacksDirectory());
@@ -288,20 +304,23 @@ void DrawMenu() {
         }
         if(ImGui::MenuItem("Settings")) SettingsWindow::Open();
     }
-    if(AppSettings::Get().quickCloseMenu&&!justOpened&&
+    if(!drawer&&AppSettings::Get().quickCloseMenu&&!justOpened&&
        ShortcutSettings::MouseReleased()&&
        !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows|ImGuiHoveredFlags_AllowWhenBlockedByPopup|ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))showMenu=false;
     const auto size=ImGui::GetWindowSize(),pos=ImGui::GetWindowPos();
-    ImGui::SetWindowPos({std::clamp(pos.x,0.0f,std::max(0.0f,screen.x-size.x)),std::clamp(pos.y,0.0f,std::max(0.0f,screen.y-size.y))});
+    if(!drawer)ImGui::SetWindowPos({std::clamp(pos.x,0.0f,std::max(0.0f,screen.x-size.x)),std::clamp(pos.y,0.0f,std::max(0.0f,screen.y-size.y))});
+    EdgeDrawers::Finish(drawerId,showMenu);
     ImGui::End();
 }
 }
 
 void QuickMenu::Initialize() {
+    EdgeDrawers::Reset();
     search.text.fill(0);search.dirty=true;search.enabled=false;
     search.filterByMap=false;search.map=0;search.namesRevision=0;
     search.mapMatches.clear();search.mapIndexDirty=true;
     AppSettings::Load(AppRuntime::GetAddonDirectory(),packs);
+    MenuState::Initialize(AppRuntime::GetAddonDirectory());
     MapNames::Initialize(AppRuntime::GetAddonDirectory());
     AppSettings::Get().renderingEnabled=true;
     Presets::Initialize(AppRuntime::GetAddonDirectory(),AppSettings::Get().presetsEnabled);
@@ -324,15 +343,17 @@ void QuickMenu::Shutdown() {
     if(packsReady&&Presets::Enabled()){Presets::Capture(packs);Presets::Save();}
     CheckpointRuntime::SaveProgress();
     AppSettings::Save(AppRuntime::GetAddonDirectory(),packs);
+    MenuState::Shutdown();
     AppSettings::Shutdown();
     // Do not use CategoryChanged here: unloading must not publish an active
     // snapshot again or change presets after the final save has been queued.
     MarkerInteractions::Reset();CheckpointRuntime::Clear();AttributeRuntime::ResetFocus();
+    AchievementRuntime::Clear();
     renderer.Shutdown();packs.clear();packCatalog.clear();packsReady=false;loading=false;
     showMenu=false;toggleRequested=false;iconToggleRequested=false;
     lastIdentity.clear();character.clear();
     PackBrowserWindow::Close();SettingsWindow::Close();PresetsWindow::Close();ControlHUD::Close();
-    Presets::Clear();ShortcutSettings::Reset();
+    Presets::Clear();ShortcutSettings::Reset();EdgeDrawers::Reset();
     {std::lock_guard lock(loadMutex);loadedPacks.reset();}
 }
 void QuickMenu::RequestToggle() { toggleRequested.store(true, std::memory_order_release); }
@@ -343,6 +364,8 @@ void QuickMenu::Render() {
     PieUITheme::Scope theme(AppSettings::Get().pieUIThemes);
     if(OnlinePacks::ConsumeReloadRequest()) Refresh();
     ReceivePacks();
+    if(AchievementRuntime::Update())ResetSelectionContact();
+    if(packsReady&&AchievementRuntime::ApplyCompletedSelections())CategoryChanged();
     auto& settings = AppSettings::Get();
     auto* rawMumble=AppRuntime::GetMumble();
     const bool focused=rawMumble&&rawMumble->UITick&&rawMumble->Context.IsGameFocused;
@@ -354,7 +377,8 @@ void QuickMenu::Render() {
     if(shortcut.actions&ShortcutSettings::ToggleWorld){settings.world=!settings.world;shortcutsChanged=true;}
     if(shortcut.actions&ShortcutSettings::ToggleFullMap){settings.big=!settings.big;shortcutsChanged=true;}
     if(shortcut.actions&ShortcutSettings::ToggleMinimap){settings.mini=!settings.mini;shortcutsChanged=true;}
-    if(shortcut.actions&ShortcutSettings::ToggleControlHUD)if(settings.controlHudEnabled)ControlHUD::Toggle();
+    if(shortcut.actions&ShortcutSettings::ToggleControlHUD)ControlHUD::Toggle();
+    if(shortcut.actions&ShortcutSettings::TogglePresets)if(settings.presetsEnabled)PresetsWindow::Toggle();
     if(shortcut.actions&8u)QuickMenu::RequestToggle();
     if(packsReady&&((shortcut.actions&2u&&Presets::Step(1,packs))||(shortcut.actions&4u&&Presets::Step(-1,packs)))){PresetChanged();}
     if(shortcutsChanged)Save();
@@ -393,6 +417,7 @@ void QuickMenu::Render() {
     if(resetSubscription)DrainGoodRenderSlot();
     Renderer::WorldPass nexusPass;
     nexusPass.geometry=!drawnInMoment;
+    nexusPass.prepareMipmaps=settings.renderingEnabled&&settings.world&&settings.goodRenderDepth&&GoodRenderAvailable();
     renderer.Draw(packs, playableMumble, AppRuntime::GetMumbleIdentity(),
                   settings.renderingEnabled&&settings.world, settings.renderingEnabled&&settings.mini&&!mapOwner.minimap,
                   settings.renderingEnabled&&settings.big&&!mapOwner.worldMap, settings.miniIconSize, settings.bigIconSize,
@@ -402,12 +427,20 @@ void QuickMenu::Render() {
                   settings.mapTrailStyle==AppSettings::MapTrailStyle::BlishHUD,
                   settings.worldMarkerDistance,settings.worldTrailDistance,&nexusPass,settings.worldVerticalOffset);
     if(resetSubscription && good.link.block)good.slot=good_render::subscribe(*good.link.block,OnGoodRenderMoment,0);
+    EdgeDrawers::SetAvailability(settings.presetsEnabled&&Presets::Enabled());
+    if(EdgeDrawers::AnyEnabled()&&iconToggleRequested.exchange(false,std::memory_order_acq_rel)){
+        EdgeDrawers::ToggleTabs();leftCycleSeen=false;
+    }
+    auto* tabApi=AppRuntime::GetApi();
+    auto* tabIcon=EdgeDrawers::AnyEnabled()&&EdgeDrawers::State().tabsVisible&&tabApi&&tabApi->Textures_Get?tabApi->Textures_Get("TAQUITO_ICON_78FD302C_V2"):nullptr;
+    EdgeDrawers::DrawTabs(settings.presetsEnabled&&Presets::Enabled(),tabIcon?tabIcon->Resource:nullptr,ShortcutSettings::MouseReleased()!=0);
     DrawMenu();
     PackBrowserWindow::Render();
     if(!settings.presetsEnabled)PresetsWindow::Close();
     PresetsWindow::Render(packs,PresetChanged);
     SettingsWindow::Render(packs,renderer,loading.load(),Refresh,Save);
     ControlHUD::Render(Save);
+    MenuState::Tick();
     // Prepare only on Nexus's normal UI pass. The earlier game moment uses
     // this stable snapshot plus its own frame-matched camera; it never runs
     // interactions, menus, API work, pack adoption or settings saves.

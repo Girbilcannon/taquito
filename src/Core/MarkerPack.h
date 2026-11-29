@@ -15,6 +15,8 @@ inline bool SupportedBehavior(int mode) {
 }
 struct Vec3 { float x = 0, y = 0, z = 0; };
 struct Style {
+    uint32_t achievementId=0;
+    int32_t achievementBit=-1; // -1 = whole achievement; zero is a valid API bit.
     std::string info, copy, copyMessage;
     float triggerRange = 2.0f, infoRange = 2.0f; // Meters; independent action/text radii.
     bool autoTrigger = false;
@@ -73,6 +75,10 @@ struct Category {
     bool hidden = false, separator = false;
     bool searchFiltered = false; // Temporary effective visibility; never a saved checkbox/preset value.
     bool containsLua = false; // Warning on top-level pack categories only.
+    bool ownAchievementRule=false; // Explicit category rule, separate from inherited asset defaults.
+    bool ownAchievementId=false,ownAchievementBit=false;
+    bool achievementComplete=false; // Runtime UI lock; never a saved setting or preset field.
+    bool achievementActivated=false; // Local activation lock; distinct from API confirmation.
     Category* parent = nullptr;
     std::vector<std::unique_ptr<Category>> children;
 };

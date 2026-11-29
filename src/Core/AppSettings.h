@@ -8,11 +8,13 @@
 #include "MarkerPack.h"
 
 namespace AppSettings {
-    enum class NestingStyle { Taquito = 0, Taco = 1 };
+    enum class NestingStyle { Taquito = 0, Taco = 1, TacoReversed = 2 };
     enum class ClipboardMode { Always = 0, Manual = 1, Never = 2 };
     enum class MapTrailStyle { Taco = 0, BlishHUD = 1 };
     struct HudPosition { bool saved=false;float x=0,y=0; };
     struct Shortcut {int key=0;bool ctrl=false,alt=false,shift=false;};
+    enum class DrawerEdge { Left=0,Right=1,Top=2,Bottom=3 };
+    struct Drawer {bool enabled=false;DrawerEdge edge=DrawerEdge::Left;bool hover=true;};
     struct State {
         bool renderingEnabled=true; // Session-only master switch, shared with map consumers.
         bool presetsEnabled=false;
@@ -23,7 +25,9 @@ namespace AppSettings {
         bool filterByMap=false;
         bool luaScriptAlerts=true;
         float worldVerticalOffset=0; // Additive world meters; Control HUD only.
-        bool controlHudEnabled=true,controlHudHorizontal=false;
+        bool controlHudHorizontal=false;
+        std::array<Drawer,3> drawers{}; // Quick Menu, Control HUD, Presets.
+        std::array<float,4> drawerOffsets{}; // Left/right: up/down. Top/bottom: left/right.
         float worldMarkerDistance=1.0f,worldTrailDistance=1.0f;
         std::array<Shortcut,4> shortcuts{}; // Legacy migration defaults only; Nexus owns active keybinds.
         HudPosition infoHud,copyHud,checkpointHud,resetHud;

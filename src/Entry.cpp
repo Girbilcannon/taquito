@@ -33,6 +33,7 @@ constexpr const char* WorldBindID="KB_TAQUITO_WORLD_78FD302C";
 constexpr const char* FullBindID="KB_TAQUITO_FULL_MAP_78FD302C";
 constexpr const char* MiniBindID="KB_TAQUITO_MINIMAP_78FD302C";
 constexpr const char* HudBindID="KB_TAQUITO_CONTROL_HUD_78FD302C";
+constexpr const char* PresetsBindID="KB_TAQUITO_PRESETS_WINDOW_78FD302C";
 bool contextRegistered=false;
 AddonDefinition_t definition{};
 AddonAPI_t* api = nullptr;
@@ -46,6 +47,7 @@ void OnWorld(const char*,bool released){AddonLifetime::Callback callback;if(call
 void OnFull(const char*,bool released){AddonLifetime::Callback callback;if(callback)ShortcutSettings::Request(ShortcutSettings::ToggleFullMap,released);}
 void OnMini(const char*,bool released){AddonLifetime::Callback callback;if(callback)ShortcutSettings::Request(ShortcutSettings::ToggleMinimap,released);}
 void OnHUD(const char*,bool released){AddonLifetime::Callback callback;if(callback)ShortcutSettings::Request(ShortcutSettings::ToggleControlHUD,released);}
+void OnPresets(const char*,bool released){AddonLifetime::Callback callback;if(callback)ShortcutSettings::Request(ShortcutSettings::TogglePresets,released);}
 void OnIconToggle(const char*,bool);
 void OnMarkerInteract(const char*,bool);
 Keybind_t LegacyDefault(const AppSettings::Shortcut&old){
@@ -65,6 +67,8 @@ void RegisterShortcuts(){
     api->InputBinds_RegisterWithStruct(FullBindID,OnFull,{});
     api->InputBinds_RegisterWithStruct(MiniBindID,OnMini,{});
     api->InputBinds_RegisterWithStruct(HudBindID,OnHUD,{});
+    api->InputBinds_RegisterWithStruct(PresetsBindID,OnPresets,{});
+    api->Localization_Set(PresetsBindID,"en","Open/Close Presets");
     api->Localization_Set(WorldBindID,"en","Toggle World Markers and Trails");
     api->Localization_Set(FullBindID,"en","Toggle Full Map Markers and Trails");
     api->Localization_Set(MiniBindID,"en","Toggle Minimap Markers and Trails");
@@ -98,17 +102,15 @@ UINT OnMouseMessage(HWND,UINT message,WPARAM,LPARAM) {
     return message; // Observe only: let Nexus, other addons and the game handle it.
 }
 void OnQuickAccessMenu() { AddonLifetime::Callback callback;if(!callback)return;
-    if(AppSettings::Get().controlHudEnabled)
-        if(ImGui::MenuItem("Control HUD",nullptr,ControlHUD::IsOpen()))ControlHUD::Toggle();
+    if(ImGui::MenuItem("Taquito Menu"))QuickMenu::RequestToggle();
+    if(ImGui::MenuItem("Control HUD",nullptr,ControlHUD::IsOpen()))ControlHUD::Toggle();
     if(AppSettings::Get().presetsEnabled&&Presets::Enabled())
-        if(ImGui::MenuItem("Open Presets"))PresetsWindow::Open();
+        if(ImGui::MenuItem("Presets",nullptr,PresetsWindow::IsOpen()))PresetsWindow::Toggle();
 }
 void SyncQuickAccessContext(){
-    const bool available=AppSettings::Get().controlHudEnabled||(AppSettings::Get().presetsEnabled&&Presets::Enabled());
-    if(available==contextRegistered)return;
-    if(available)api->QuickAccess_AddContextMenu(PresetsContextID,QuickID,OnQuickAccessMenu);
-    else api->QuickAccess_RemoveContextMenu(PresetsContextID);
-    contextRegistered=available;
+    if(contextRegistered)return;
+    api->QuickAccess_AddContextMenu(PresetsContextID,QuickID,OnQuickAccessMenu);
+    contextRegistered=true;
 }
 // Keep registrations below paired with OnUnload before changing the addon lifecycle.
 void OnLoad(AddonAPI_t* value) {
@@ -150,6 +152,7 @@ void OnUnload() {
     api->InputBinds_Deregister(FullBindID);
     api->InputBinds_Deregister(MiniBindID);
     api->InputBinds_Deregister(HudBindID);
+    api->InputBinds_Deregister(PresetsBindID);
     api->Events_Unsubscribe(EV_MUMBLE_IDENTITY_UPDATED, OnMumbleIdentityUpdated);
     api->Events_Unsubscribe(PieUIBridge::ReadyEvent,OnPieUIReady);
     api->Events_Unsubscribe(PieUIBridge::NativeCompassEvent,OnPieUICompass);
@@ -182,7 +185,7 @@ extern "C" __declspec(dllexport) AddonDefinition_t* GetAddonDef() {
     definition.Version.Major = 1;
     definition.Version.Minor = 0;
     definition.Version.Build = 2;
-    definition.Version.Revision = 2;
+    definition.Version.Revision = 12;
     definition.Author = "Girbilcannon.8259";
     definition.Description = "Lightweight TacO marker and trail pack viewer.";
     definition.Load = OnLoad;

@@ -9,6 +9,10 @@ void Tick(uint32_t map,uint32_t shard,uint32_t instance,const std::string& chara
 void UpdateFocus(const std::vector<TacoPack::Pack>& packs,TacoPack::Vec3 player,bool active);
 void ResetFocus();
 bool MountAllowed(const TacoPack::Style& style);
+// Logical interaction gate, independent of per-view visibility, alpha, fades,
+// icon/texture availability and image transparency. Unchecked categories and
+// gameplay/achievement/behavior/checkpoint restrictions still apply.
+bool InteractionAvailable(const TacoPack::Marker& marker);
 bool Visible(const TacoPack::Marker& marker);
 bool Available(const TacoPack::Marker& marker);
 bool Available(const TacoPack::Trail& trail);

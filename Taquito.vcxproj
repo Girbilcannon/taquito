@@ -41,7 +41,11 @@
     <ClCompile Include="src\UI\PresetsWindow.cpp" />
     <ClCompile Include="src\Core\PathingState.cpp" />
     <ClCompile Include="src\Core\ApiKeyStorage.cpp" />
+    <ClCompile Include="src\Core\AccountApi.cpp" />
+    <ClCompile Include="src\Core\AchievementRuntime.cpp" />
+    <ClCompile Include="src\Core\AccountApiHttp.cpp" />
     <ClCompile Include="src\Core\MapNames.cpp" />
+    <ClCompile Include="src\Core\MenuState.cpp" />
     <ClCompile Include="src\Core\AttributeRuntime.cpp" />
     <ClCompile Include="src\Core\CheckpointRuntime.cpp" />
     <ClCompile Include="src\UI\MarkerInteractions.cpp" />
@@ -53,7 +57,7 @@
     <ClCompile Include="src\imgui\imgui.cpp" /><ClCompile Include="src\imgui\imgui_draw.cpp" /><ClCompile Include="src\imgui\imgui_tables.cpp" /><ClCompile Include="src\imgui\imgui_widgets.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="src\Core\AppRuntime.h" /><ClInclude Include="src\Core\AppSettings.h" /><ClInclude Include="src\Core\MarkerPack.h" /><ClInclude Include="src\Core\OnlinePacks.h" /><ClInclude Include="src\Core\InstalledPacks.h" />
+    <ClInclude Include="src\Core\AppRuntime.h" /><ClInclude Include="src\Core\AppSettings.h" /><ClInclude Include="src\Core\MarkerPack.h" /><ClInclude Include="src\Core\TextureMemory.h" /><ClInclude Include="src\Core\OnlinePacks.h" /><ClInclude Include="src\Core\InstalledPacks.h" />
     <ClInclude Include="src\UI\MarkerInteractions.h" />
     <ClInclude Include="src\Core\MarkerActions.h" />
     <ClInclude Include="src\Core\AttributeNumbers.h" />
@@ -62,9 +66,14 @@
     <ClInclude Include="src\Core\CheckpointAttributes.h" />
     <ClInclude Include="src\Core\AtomicFile.h" />
     <ClInclude Include="src\Core\ApiKeyStorage.h" />
+    <ClInclude Include="src\Core\AccountApi.h" />
+    <ClInclude Include="src\Core\AchievementRuntime.h" />
+    <ClInclude Include="src\Core\AccountApiHttp.h" />
     <ClInclude Include="src\Core\MapNames.h" />
+    <ClInclude Include="src\Core\MenuState.h" />
     <ClInclude Include="src\Core\AddonLifetime.h" />
     <ClInclude Include="src\UI\HudPlacement.h" />
+    <ClInclude Include="src\UI\EdgeDrawers.h" />
     <ClInclude Include="src\UI\ControlHUD.h" /><ClInclude Include="src\UI\PieUITheme.h" />
     <ClInclude Include="src\UI\MapTrailRibbon.h" />
     <ClInclude Include="src\Core\VisualAttributes.h" /><ClInclude Include="src\UI\CategoryMenu.h" />
