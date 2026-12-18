@@ -6,6 +6,7 @@
 #include <functional>
 #include <limits>
 #include "MarkerPack.h"
+#include "TriggerRange.h"
 
 namespace AppSettings {
     enum class NestingStyle { Taquito = 0, Taco = 1, TacoReversed = 2 };
@@ -21,6 +22,8 @@ namespace AppSettings {
         bool quickCloseMenu=false;
         bool pieUIThemes=false;
         bool goodRenderDepth=false;
+        TriggerRange::Options triggerRange;
+        bool mapDpiScaling=true; // Match GW2's DPI Scaling option; shared by both native maps.
         bool searchEnabled=false;
         bool filterByMap=false;
         bool luaScriptAlerts=true;

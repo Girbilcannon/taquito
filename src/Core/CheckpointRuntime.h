@@ -16,6 +16,7 @@ bool Visible(const TacoPack::Trail& trail);
 uint32_t Tint(const TacoPack::Trail& trail,uint32_t ordinary);
 void UpdateContact(uint32_t map,TacoPack::Vec3 player,bool active);
 bool ResetFrom(const TacoPack::Marker& activator);
+// Map requests always return unlimited length; progressive reveal is world-only.
 double RevealLimit(const TacoPack::Trail& trail,const std::vector<TacoPack::Vec3>& strip,bool map);
 struct Prompt {uint64_t generation=0;size_t pack=0,run=0,node=0;bool action=false,reset=false;std::string text,caption,key;uint64_t serial=0;};
 Prompt GetPrompt(bool showInfo);

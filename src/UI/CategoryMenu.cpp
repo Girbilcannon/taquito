@@ -122,10 +122,12 @@ void Reversed(TacoPack::Category& category,void (*changed)(),CategoryMenu::CopyA
     }
     ImGui::SameLine();const auto labelStart=ImGui::GetCursorScreenPos();
     const auto id=parent->GetID("##ReversedChildren");bool opened=ImGui::IsPopupOpen(id,ImGuiPopupFlags_None);
+    const ImGuiSelectableFlags childFlags=children ? static_cast<ImGuiSelectableFlags>(
+        ImGuiSelectableFlags_NoHoldingActiveID|ImGuiSelectableFlags_SelectOnClick) : 0;
+    const ImGuiSelectableFlags rowFlags=static_cast<ImGuiSelectableFlags>(ImGuiSelectableFlags_DontClosePopups)|
+        static_cast<ImGuiSelectableFlags>(ImGuiSelectableFlags_SpanAvailWidth)|childFlags;
     bool pressed=false;
-    {ParentMenuHover hover(true);pressed=ImGui::Selectable("##ReversedRow",opened,
-        ImGuiSelectableFlags_DontClosePopups|ImGuiSelectableFlags_SpanAvailWidth|
-        (children?ImGuiSelectableFlags_NoHoldingActiveID|ImGuiSelectableFlags_SelectOnClick:0),{text.x,height});}
+    {ParentMenuHover hover(true);pressed=ImGui::Selectable("##ReversedRow",opened,rowFlags,{text.x,height});}
     const auto end=ImGui::GetItemRectMax();const ImRect row(start,{end.x,start.y+height});
     const bool hovered=g.HoveredWindow==parent&&row.Contains(ImGui::GetIO().MousePos);
     const auto color=ImGui::GetColorU32(category.achievementComplete||category.achievementActivated?ImGuiCol_TextDisabled:ImGuiCol_Text);

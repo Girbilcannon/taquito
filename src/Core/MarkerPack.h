@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -20,12 +21,14 @@ struct Style {
     std::string info, copy, copyMessage;
     float triggerRange = 2.0f, infoRange = 2.0f; // Meters; independent action/text radii.
     bool autoTrigger = false;
+    bool hasTriggerRegion = false; // Authored/inherited range or an auto-trigger using its default.
     std::vector<std::string> resetGuids, nextChecks; // Canonical GUID identities; original XML stays in attributes.
     bool cpFinish = false;
     bool cpManual=false,cpMemory=false,keepVisible=false,cpExpanded=false;
     std::string cpInfo,cpTriggerText;
     std::vector<std::string> cpSegments,cpSegmentIds;
-    bool cpTrail=false,trailDraw=false,cpFollowsWorld=false;
+    bool cpTrail=false,trailDraw=false;
+    bool cpFollowsWorld=false; // Legacy course fingerprint only; maps never follow world reveal.
     float drawSpeed=20;
     std::string resetMessage;
     bool checkpoint = false, cpResetConfigured = false, cpResetActivationAllowed = false;
@@ -83,7 +86,11 @@ struct Category {
     std::vector<std::unique_ptr<Category>> children;
 };
 struct Marker { uint32_t map = 0; Vec3 position; std::string guid, asset, stateKey; Category* category = nullptr; Style style; };
-struct Trail { uint32_t map = 0; std::string guid, asset, texture; Category* category = nullptr; Style style; std::vector<std::vector<Vec3>> strips; };
+struct Trail {
+    uint32_t dataCrc=0; // Archive entry identity; reject changed files until pack reload.
+    bool geometryResident=true;
+    bool preserveStripLayout=false; // Checkpoint graphs borrow strip objects, never point-buffer addresses.
+    uint32_t map = 0; std::string guid, asset, texture; Category* category = nullptr; Style style; std::vector<std::vector<Vec3>> strips; };
 struct Pack {
     Pack() = default;
     Pack(Pack&&) noexcept = default;
@@ -104,6 +111,11 @@ struct Pack {
     bool containsLua = false;
 };
 std::vector<Pack> LoadFolder(const std::filesystem::path& directory);
+struct TrailGeometryRequest {size_t trail=0;std::string asset;uint32_t map=0,crc=0;};
+struct TrailGeometryResult {size_t trail=0;bool valid=false;std::vector<std::vector<Vec3>> strips;};
+// Worker-owned requests/results. One archive open per batch; no live pack pointers.
+std::vector<TrailGeometryResult> LoadTrailGeometry(const std::filesystem::path& archive,
+    const std::vector<TrailGeometryRequest>& requests,const std::function<bool()>& cancelled);
 bool ExtractAsset(const std::filesystem::path& archive, const std::string& name,
                   std::vector<unsigned char>& bytes, size_t limit = 32 * 1024 * 1024);
 bool IsVisible(const Category* category);

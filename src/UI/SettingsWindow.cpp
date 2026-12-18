@@ -137,6 +137,8 @@ void SettingsWindow::Render(const std::vector<TacoPack::Pack>& packs, const Rend
         changed |= ImGui::Checkbox("Terrain occlusion (Good Render)",&settings.goodRenderDepth);
         if(!depthAvailable) { ImGui::PopStyleVar(); ImGui::PopItemFlag(); }
         changed |= ImGui::Checkbox("Rendering enabled",&settings.renderingEnabled);
+        changed |= ImGui::Checkbox("DPI scaling for maps",&settings.mapDpiScaling);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Match GW2's DPI Scaling option. Enabled uses the game window's DPI for both native maps. Disable here if DPI Scaling is off in GW2. Changes apply automatically.");
         ImGui::Spacing();
         int trailStyle=static_cast<int>(settings.mapTrailStyle);
         if(ImGui::Combo("Map trail style",&trailStyle,"Taco\0Blish HUD\0\0")) {
@@ -255,7 +257,13 @@ void SettingsWindow::Render(const std::vector<TacoPack::Pack>& packs, const Rend
     if(ImGui::CollapsingHeader("Diagnostics##TaquitoDiagnostics")) {
         ImGui::Text("Good Render: %s",QuickMenu::GoodRenderAvailable() ? "available" : "unavailable (Nexus fallback)");
         ImGui::Text("Terrain occlusion: %s",QuickMenu::GoodRenderDepthLastFrame() ? "active" : "inactive");
-        ImGui::Text("Minimap UI scale: %.3fx",renderer.MinimapUIScale());
+        ImGui::Text("Map/minimap UI scale: %.3fx (%s)",renderer.MapUIScale(),renderer.MapScaleSource());
+        if(renderer.MapWindowDpi()>0)ImGui::Text("Game window DPI: %.0f (%.0f%%)",renderer.MapWindowDpi(),renderer.MapWindowDpi()/96.0f*100.0f);
+        ImGui::Text("Selected map assets: %zu markers, %zu trails",renderer.SelectedMarkers(),renderer.SelectedTrails());
+        const auto trailData=QuickMenu::TrailDataDiagnostics();
+        ImGui::Text("Trail points: %zu resident in %zu trails; buffers: %.2f MiB",trailData.points,trailData.trails,static_cast<double>(trailData.bytes)/(1024.0*1024.0));
+        ImGui::Text("Map trail data: %s; failures: %llu",trailData.loading?"loading":trailData.incomplete?"incomplete":"ready",static_cast<unsigned long long>(trailData.failures));
+        ImGui::Text("Trail read: %.2f ms; adoption: %.2f ms; ready after: %.2f ms",trailData.lastReadMs,trailData.lastAdoptMs,trailData.lastReadyMs);
         if(settings.filterByMap)ImGui::Text("Map lookup: %s",MapNames::Status().c_str());
         ImGui::Text("Textures: %zu cached, %zu pending; loads: %llu; failures: %llu",renderer.CachedTextures(),renderer.PendingTextures(),
             static_cast<unsigned long long>(renderer.TextureLoads()),static_cast<unsigned long long>(renderer.TextureFailures()));
@@ -278,11 +286,13 @@ void SettingsWindow::Render(const std::vector<TacoPack::Pack>& packs, const Rend
         const auto achievements=AchievementRuntime::GetDiagnostics();
         ImGui::Text("Achievement links: %zu markers, %zu trails; temporary: %zu; complete categories: %zu",
             achievements.linkedMarkers,achievements.linkedTrails,achievements.temporary,achievements.completedCategories);
+        ImGui::Text("Achievement bits: %zu temporary; %zu indexed category groups",achievements.temporaryBits,achievements.bitCollections);
         const auto bridge=PathingState::GetDiagnostics();
         ImGui::TextUnformatted("Pie UI sharing");
         ImGui::Text("Sharing: %s; packs: %s",bridge.active ? "enabled" : "disabled",bridge.ready ? "ready" : "loading");
         ImGui::Text("Packs in message: %zu (%zu loaded)",bridge.packs,bridge.loadedPacks);
         ImGui::Text("State revision: %llu",static_cast<unsigned long long>(bridge.revision));
+        ImGui::Text("Snapshot builds: %llu; last: %.2f ms; peak: %.2f ms",static_cast<unsigned long long>(bridge.builds),bridge.lastBuildMs,bridge.maxBuildMs);
         ImGui::Text("Messages sent: %llu; requests received: %llu",static_cast<unsigned long long>(bridge.events),static_cast<unsigned long long>(bridge.requests));
         ImGui::TextWrapped("Pack folder: %s",AppRuntime::GetPacksDirectory().string().c_str());
         if(ImGui::Button("Copy Pie UI JSON")) {

@@ -1,6 +1,9 @@
 #pragma once
 #include "../Core/MarkerPack.h"
+#include "../Core/AssetSelection.h"
 #include "../Core/TextureMemory.h"
+#include "../Core/MapCalibration.h"
+#include "../Core/TriggerRange.h"
 #include "../mumble/Mumble.h"
 #include "../nexus/Nexus.h"
 #include <memory>
@@ -32,6 +35,8 @@ public:
         Quad worldQuad=nullptr;
         // Normal Nexus load pass only. Never changes an already-published SRV.
         bool prepareMipmaps=false;
+        TriggerRange::Options triggerPreview{};
+        bool requirePreviewDepth=false;
     };
     bool Initialize(AddonAPI_t* api);
     bool IsReady() const { return device_.Get() != nullptr; }
@@ -50,7 +55,13 @@ public:
     const char* TextureClearReason() const { return textureClearReason_; }
     double LastTextureLoadMs() const { return lastTextureLoadMs_; }
     double MaxTextureLoadMs() const { return maxTextureLoadMs_; }
-    float MinimapUIScale() const { return minimapUIScale_; }
+    float MinimapUIScale() const { return mapCalibration_.scale; }
+    float MapUIScale() const { return mapCalibration_.scale; }
+    float MapWindowDpi() const { return mapWindowDpi_; }
+    const char* MapScaleSource() const { return MapCalibration::SourceName(mapCalibration_.source); }
+    size_t SelectedMarkers() const {return selectedMarkers_;}
+    size_t SelectedTrails() const {return selectedTrails_;}
+    void CancelPendingTextureLoads(){pendingTextures_.clear();pendingTextureKeys_.clear();}
     void Shutdown();
     // UI callbacks may run after Draw queues ImGui commands; release at next frame start.
     void RequestTextureClear();
@@ -64,8 +75,9 @@ public:
               float worldIconSize, float worldTrailSize,
               bool playerBubble, float bubbleRadius, float bubbleFeather, bool blishMapTrails = false,
               float worldMarkerDistance=1.0f,float worldTrailDistance=1.0f,
-              const WorldPass* worldPass=nullptr,float verticalOffset=0);
+              const WorldPass* worldPass=nullptr,float verticalOffset=0,const AssetSelection::Index* selection=nullptr);
 private:
+    void UpdateMapCalibration(float interfaceScale,float width,float height,bool useDpi);
     static void BeginMapSampler(const ImDrawList*,const ImDrawCmd*);
     static void EndMapSampler(const ImDrawList*,const ImDrawCmd*);
     void ClearTextures(const char* reason);
@@ -94,9 +106,13 @@ private:
     uint64_t textureLoads_=0,textureFailures_=0,textureClears_=0;
     const char* textureClearReason_="none";
     double lastTextureLoadMs_=0,maxTextureLoadMs_=0;
-    float minimapUIScale_=1.0f;
+    MapCalibration::Result mapCalibration_;
+    float mapWindowDpi_=0,mapDpiWidth_=0,mapDpiHeight_=0;
+    uint64_t nextMapDpiCheck_=0;
+    bool mapDpiProbeEnabled_=false;
     uint32_t lastMap_ = 0;
     unsigned newTexturesThisFrame_ = 0;
     bool clearTexturesNextFrame_ = false;
     size_t worldTrailSegments_ = 0;
+    size_t selectedMarkers_=0,selectedTrails_=0;
 };

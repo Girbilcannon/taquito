@@ -1,12 +1,13 @@
 #pragma once
 #include "MarkerPack.h"
+#include "AssetSelection.h"
 namespace AttributeRuntime {
 std::string CanonicalGuid(const std::string& text);
 void Initialize(const std::filesystem::path& directory);
 // A missing/loading map must not clear per-map state until a new valid map arrives.
 void Tick(uint32_t map,uint32_t shard,uint32_t instance,const std::string& character,int mount,
           double utcSeconds,double animationSeconds);
-void UpdateFocus(const std::vector<TacoPack::Pack>& packs,TacoPack::Vec3 player,bool active);
+void UpdateFocus(const std::vector<TacoPack::Pack>& packs,TacoPack::Vec3 player,bool active,const AssetSelection::Index* selection=nullptr);
 void ResetFocus();
 bool MountAllowed(const TacoPack::Style& style);
 // Logical interaction gate, independent of per-view visibility, alpha, fades,

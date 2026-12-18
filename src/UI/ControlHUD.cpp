@@ -7,9 +7,9 @@
 #include <cmath>
 
 namespace {
-bool shown=false,dragging=false;
+bool shown=false,dragging=false,triggerSavePending=false;
 constexpr float Pi=3.14159265359f;
-constexpr float DialWidth=86,DialSize=40,PanelGap=40;
+constexpr float DialWidth=68,DialSize=34,DialGap=7.5f,PanelGap=12;
 ImU32 HudColor(const ImVec4& color,unsigned alpha) {
     return (ImGui::ColorConvertFloat4ToU32(color)&0x00ffffffu)|(alpha<<24);
 }
@@ -77,10 +77,10 @@ bool Slider(const char* label,float& value,float maximum,bool distance=false,flo
     ImGui::SetNextItemWidth(174);
     bool changed=ImGui::SliderFloat("##slider",&value,minimum,maximum,"",minimum<0?ImGuiSliderFlags_AlwaysClamp:ImGuiSliderFlags_None);
     if(distance)DistanceTip();
-    ImGui::SameLine();changed|=Number(value,maximum,76,minimum,reset,format);
+    ImGui::SameLine();changed|=Number(value,maximum,64,minimum,reset,format);
     ImGui::PopID();return changed;
 }
-bool Dial(const Style& skin,const char* label,float& value,float maximum,bool distance=false,float minimum=.25f,float reset=1,const char*format="%.2fx") {
+bool Dial(const Style& skin,const char* label,float& value,float maximum,bool distance=false,float minimum=.25f,float reset=1,const char*format="%.2fx",ImU32 accent=0) {
     ImGui::PushID(label);ImGui::BeginGroup();
     const float x=ImGui::GetCursorPosX();
     ImGui::SetCursorPosX(x+(DialWidth-DialSize)*.5f);
@@ -97,10 +97,10 @@ bool Dial(const Style& skin,const char* label,float& value,float maximum,bool di
     if(distance)DistanceTip();
     auto* draw=ImGui::GetWindowDrawList();
     const float angle=.75f*Pi+std::clamp((value-minimum)/(maximum-minimum),0.0f,1.0f)*1.5f*Pi;
-    draw->AddCircleFilled(center,19,skin.dialFill,32);
-    draw->PathArcTo(center,17,.75f*Pi,2.25f*Pi,32);draw->PathStroke(skin.dialBase,false,2);
-    draw->PathArcTo(center,17,.75f*Pi,angle,32);draw->PathStroke(skin.dialActive,false,2);
-    draw->AddLine(center,{center.x+std::cos(angle)*12,center.y+std::sin(angle)*12},skin.dialHand,1.5f);
+    draw->AddCircleFilled(center,16,skin.dialFill,32);
+    draw->PathArcTo(center,14,.75f*Pi,2.25f*Pi,32);draw->PathStroke(skin.dialBase,false,2);
+    draw->PathArcTo(center,14,.75f*Pi,angle,32);draw->PathStroke(accent?accent:skin.dialActive,false,2);
+    draw->AddLine(center,{center.x+std::cos(angle)*10,center.y+std::sin(angle)*10},skin.dialHand,1.5f);
     // Center each label line independently (the two-line labels have unequal lengths).
     const char* line=label;
     for(const char* end=label;;++end)if(*end=='\n'||!*end){
@@ -112,6 +112,46 @@ bool Dial(const Style& skin,const char* label,float& value,float maximum,bool di
     ImGui::EndGroup();ImGui::PopID();return changed;
 }
 void Heading(const Style& skin,const char* label) {ImGui::TextColored(skin.heading,"%s",label);}
+bool TriggerPanel(const Style& skin,TriggerRange::Options& options,bool horizontal) {
+    ImGui::PushID("Trigger Range");ImGui::BeginGroup();
+    const char* map=horizontal?"Map":"Full Map";
+    const char* mini=horizontal?"Mini":"Minimap";
+    const float checkboxRow=3*(ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x)
+        + ImGui::CalcTextSize("World").x+ImGui::CalcTextSize(map).x+ImGui::CalcTextSize(mini).x
+        + 2*ImGui::GetStyle().ItemSpacing.x;
+    const float width=std::max(checkboxRow,2*DialWidth+DialGap);
+    const float x=ImGui::GetCursorPosX(),y=ImGui::GetCursorPosY();
+    if(horizontal){
+        ImGui::Dummy({width,0});ImGui::SetCursorPosY(y);
+        ImGui::SetCursorPosX(x+(width-ImGui::CalcTextSize("Trigger Range").x)*.5f);
+    }
+    Heading(skin,"Trigger Range");
+    if(horizontal)ImGui::SetCursorPosX(x+(width-checkboxRow)*.5f);
+    bool changed=ImGui::Checkbox("World",&options.world);
+    ImGui::SameLine();changed|=ImGui::Checkbox(map,&options.map);
+    ImGui::SameLine();changed|=ImGui::Checkbox(mini,&options.mini);
+    const auto dial=[&](const char* text,float& value,ImU32 color) {
+        return Dial(skin,text,value,TriggerRange::Maximum,false,TriggerRange::Minimum,1,"%.2fx",color);
+    };
+    const auto slider=[&](const char* text,float& value,ImU32 color) {
+        const auto accent=ImGui::ColorConvertU32ToFloat4(color);
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab,accent);
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,accent);
+        const bool edited=Slider(text,value,TriggerRange::Maximum,false,TriggerRange::Minimum);
+        ImGui::PopStyleColor(2);return edited;
+    };
+    if(horizontal) {
+        ImGui::SetCursorPosX(x+(width-2*DialWidth-DialGap)*.5f);
+        changed|=dial("Trigger\nRange",options.multiplier,TriggerRange::TriggerColor);
+        ImGui::SameLine();changed|=dial("Info\nRange",options.infoMultiplier,TriggerRange::InfoColor);
+    } else {
+        changed|=slider("Trigger range",options.multiplier,TriggerRange::TriggerColor);
+        changed|=slider("Info range",options.infoMultiplier,TriggerRange::InfoColor);
+    }
+    options.multiplier=TriggerRange::Clamp(options.multiplier);
+    options.infoMultiplier=TriggerRange::Clamp(options.infoMultiplier);
+    ImGui::EndGroup();ImGui::PopID();return changed;
+}
 bool Panel(const Style& skin,const char* name,bool& visible,float& scale,bool world,bool horizontal) {
     auto& settings=AppSettings::Get();
     ImGui::PushID(name);ImGui::BeginGroup();
@@ -129,7 +169,7 @@ bool Panel(const Style& skin,const char* name,bool& visible,float& scale,bool wo
         changed|=Dial(skin,"Marker\nScale",scale,3);ImGui::SameLine();
         float& trail=world?settings.worldTrailSize:std::string(name)=="Full Map"?settings.bigTrailSize:settings.miniTrailSize;
         changed|=Dial(skin,"Trail\nWidth",trail,3);
-        if(world){ImGui::SameLine();changed|=Dial(skin,"Vertical\nOffset",settings.worldVerticalOffset,2,false,-2,0,"%.2f m");}
+        if(world){ImGui::SameLine();changed|=Dial(skin,"Vertical\nOffset",settings.worldVerticalOffset,2,false,-2,0,"%.2f");}
     } else {
         if(world){changed|=Slider("Marker Distance",settings.worldMarkerDistance,4,true);changed|=Slider("Trail Distance",settings.worldTrailDistance,4,true);}
         changed|=Slider("Marker Scale",scale,3);
@@ -146,7 +186,10 @@ bool ControlHUD::IsOpen(){return EdgeDrawers::Enabled(EdgeDrawers::Id::ControlHU
 void ControlHUD::Render(void (*save)()) {
     auto& settings=AppSettings::Get();const auto drawerId=EdgeDrawers::Id::ControlHUD;
     const bool drawer=EdgeDrawers::Enabled(drawerId);
-    if(!EdgeDrawers::Prepare(drawerId,shown))return;
+    if(!EdgeDrawers::Prepare(drawerId,shown)){
+        if(triggerSavePending&&save){save();triggerSavePending=false;}
+        return;
+    }
     Style style;
     const auto screen=ImGui::GetIO().DisplaySize;
     if(!drawer){ImGui::SetNextWindowPos({30,120},ImGuiCond_FirstUseEver);
@@ -158,8 +201,8 @@ void ControlHUD::Render(void (*save)()) {
     ImGui::SetWindowFontScale(fontScale>0?14.0f/fontScale:1);
     if(visible) {
         const bool horizontalWanted=drawer?static_cast<int>(EdgeDrawers::Config(drawerId).edge)>=2:settings.controlHudHorizontal;
-        const bool horizontal=horizontalWanted&&(drawer?EdgeDrawers::Limit(drawerId).x:screen.x)>=980;
-        if(horizontal)ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{10,3});
+        const bool horizontal=horizontalWanted&&(drawer?EdgeDrawers::Limit(drawerId).x:screen.x)>=920;
+        if(horizontal)ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{DialGap,3});
         const float top=ImGui::GetCursorScreenPos().y;
         auto* draw=ImGui::GetWindowDrawList();
         bool changed=Panel(style,"World",settings.world,settings.worldIconSize,true,horizontal);
@@ -169,12 +212,19 @@ void ControlHUD::Render(void (*save)()) {
         const float secondDivider=ImGui::GetItemRectMax().x+PanelGap*.5f;
         if(horizontal)ImGui::SameLine(0,PanelGap);else {ImGui::Spacing();ImGui::Separator();ImGui::Spacing();}
         changed|=Panel(style,"Minimap",settings.mini,settings.miniIconSize,false,horizontal);
+        const float thirdDivider=ImGui::GetItemRectMax().x+PanelGap*.5f;
+        if(horizontal)ImGui::SameLine(0,PanelGap);else {ImGui::Spacing();ImGui::Separator();ImGui::Spacing();}
+        triggerSavePending|=TriggerPanel(style,settings.triggerRange,horizontal);
         if(horizontal){
             const float bottom=ImGui::GetItemRectMax().y;
-            for(float x:{firstDivider,secondDivider})draw->AddLine({x,top+2},{x,bottom-2},style.divider);
+            for(float x:{firstDivider,secondDivider,thirdDivider})draw->AddLine({x,top+2},{x,bottom-2},style.divider);
             ImGui::PopStyleVar();
         }
-        if(changed&&save)save();
+        // Preview and contacts update live. Save once after the drag/input,
+        // rather than copying saved category choices on every mouse movement.
+        if(save&&(changed||(triggerSavePending&&!ImGui::IsAnyItemActive()))){
+            save();triggerSavePending=false;
+        }
         // Drag unused background/heading space; widgets keep their normal input.
         if(!drawer&&ImGui::IsWindowHovered()&&!ImGui::IsAnyItemHovered()&&!ImGui::IsAnyItemActive()&&ImGui::IsMouseClicked(0))dragging=true;
         if(!ImGui::IsMouseDown(0))dragging=false;
@@ -182,7 +232,9 @@ void ControlHUD::Render(void (*save)()) {
         if(ImGui::BeginPopupContextWindow("##ControlHUDMenu",ImGuiPopupFlags_MouseButtonRight)){
             if(ImGui::MenuItem("Reset scales to 1.00x")){
                 settings.worldIconSize=settings.worldTrailSize=settings.bigIconSize=settings.bigTrailSize=settings.miniIconSize=settings.miniTrailSize=1;
-                settings.worldMarkerDistance=settings.worldTrailDistance=1;if(save)save();
+                settings.worldMarkerDistance=settings.worldTrailDistance=1;
+                settings.triggerRange.multiplier=settings.triggerRange.infoMultiplier=TriggerRange::Default;
+                if(save){save();triggerSavePending=false;}
             }
             if(ImGui::MenuItem("Close"))Close();
             ImGui::EndPopup();

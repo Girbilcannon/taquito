@@ -41,7 +41,9 @@ inline void Populate(TacoPack::Style& style) {
     if(auto*v=get("cpsegments")){bool bad=false;style.cpSegments=Guids(*v,bad);if(bad)style.checkpointErrors|=512;}
     if(auto*v=get("cpsegmentids")){bool bad=false;style.cpSegmentIds=Guids(*v,bad,false);if(bad)style.checkpointErrors|=1024;}
     style.cpTrail=flag("cptrail");style.trailDraw=flag("traildraw");style.cpFollowsWorld=false;style.drawSpeed=20;
-    if(auto*v=get("cptrailmap")){auto t=Trim(*v);for(auto&c:t)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));style.cpFollowsWorld=t=="followsworld";if(t!="standard"&&t!="followsworld")style.checkpointErrors|=2048;}
+    // Legacy value is retained only for saved-course signature compatibility.
+    // Native maps always show complete trails; this is not a render option.
+    if(auto*v=get("cptrailmap")){auto t=Trim(*v);for(auto&c:t)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));style.cpFollowsWorld=t=="followsworld";}
     if(auto*v=get("drawspeed")){float speed=0;if(Number(*v,speed)&&speed>=0)style.drawSpeed=speed;else style.checkpointErrors|=4096;}
     style.resetGuids.clear();if(auto*text=get("resetguid")){bool invalid=false;style.resetGuids=Guids(*text,invalid);if(invalid)style.checkpointErrors|=1;}
     style.cpReset.clear();style.cpResetConfigured=false;

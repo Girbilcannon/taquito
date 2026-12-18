@@ -208,10 +208,10 @@ void AttributeRuntime::EndActivationBatch(){if(batchDepth&&!--batchDepth&&persis
 void AttributeRuntime::ResetFocus(){animations.clear();}
 void AttributeRuntime::ResetBehavior(){timers.clear();mapState.clear();instanceState.clear();Persist();}
 std::string AttributeRuntime::Status(){return status;}
-void AttributeRuntime::UpdateFocus(const std::vector<TacoPack::Pack>& packs,TacoPack::Vec3 player,bool active) {
+void AttributeRuntime::UpdateFocus(const std::vector<TacoPack::Pack>& packs,TacoPack::Vec3 player,bool active,const AssetSelection::Index* selection) {
     if(!active){animations.clear();return;}
     std::unordered_set<const TacoPack::Marker*> seen;
-    for(const auto& pack:packs)for(const auto& marker:pack.markers) {
+    for(const auto& pack:packs)for(const auto& marker:AssetSelection::Markers(pack,selection)) {
         const auto& s=marker.style;if(marker.map!=currentMap||s.bounce==TacoPack::Style::Bounce::None)continue;
         auto delta=TacoPack::Vec3{marker.position.x-player.x,marker.position.y-player.y,marker.position.z-player.z};
         double distance=static_cast<double>(delta.x)*delta.x+static_cast<double>(delta.y)*delta.y+static_cast<double>(delta.z)*delta.z;

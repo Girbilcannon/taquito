@@ -188,7 +188,12 @@ Outcome Query(const Secret& key,uint64_t generation,const Snapshot& previous) {
     Outcome out;out.snapshot=previous;auto& s=out.snapshot;
     s.busy=false;s.generation=generation;
     const auto fetch=[&](const wchar_t* path){
-        const std::string endpoint(path,path+std::char_traits<wchar_t>::length(path));
+        // Diagnostic names are fixed ASCII endpoints, never arbitrary wide text.
+        const std::wstring_view route(path);
+        const std::string endpoint=route==L"/v2/tokeninfo" ? "/v2/tokeninfo" :
+            route==L"/v2/account" ? "/v2/account" :
+            route==L"/v2/account/achievements" ? "/v2/account/achievements" :
+            route==L"/v2/account/raids" ? "/v2/account/raids" : "unknown";
         Log("request endpoint="+endpoint);
         const auto started=Clock::now();
         auto reply=AccountApiHttp::Fetch(path,key.value,state.generation,generation);

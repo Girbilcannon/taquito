@@ -38,6 +38,7 @@
     <ClCompile Include="src\Core\ApiKeyStorage.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\Core\AccountApi.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\Core\AchievementRuntime.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="src\Core\TrailStreaming.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\Core\AccountApiHttp.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\Core\AttributeRuntime.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="src\Core\CheckpointRuntime.cpp"><Filter>Core</Filter></ClCompile>
@@ -112,6 +113,8 @@
     <ClInclude Include="src\UI\MapTrailRibbon.h"><Filter>UI</Filter></ClInclude>
     <ClInclude Include="src\Core\VisualAttributes.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="src\Core\MapTrailVisuals.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\Core\MapCalibration.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="src\Core\TriggerRange.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="src\Core\PieUIBridge.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="src\Core\Presets.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="src\UI\ShortcutSettings.h"><Filter>UI</Filter></ClInclude>
@@ -156,6 +159,6 @@
       <Filter>Resources</Filter>
     </Image>
   </ItemGroup>
-  <ItemGroup><ClInclude Include="src\third_party\good_render\good_render.h"><Filter>Third Party</Filter></ClInclude><ClInclude Include="src\Core\CategorySearch.h"><Filter>Core</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClInclude Include="src\third_party\good_render\good_render.h"><Filter>Third Party</Filter></ClInclude><ClInclude Include="src\Core\CategorySearch.h"><Filter>Core</Filter></ClInclude><ClInclude Include="src\Core\AssetSelection.h"><Filter>Core</Filter></ClInclude><ClInclude Include="src\Core\TrailStreaming.h"><Filter>Core</Filter></ClInclude></ItemGroup>
   <ItemGroup><ClCompile Include="src\Core\MapNames.cpp"><Filter>Core</Filter></ClCompile><ClInclude Include="src\Core\MapNames.h"><Filter>Core</Filter></ClInclude></ItemGroup>
 </Project>

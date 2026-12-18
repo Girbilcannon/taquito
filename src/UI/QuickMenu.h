@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "../Core/TrailStreaming.h"
 namespace QuickMenu {
     void Initialize();
     void Shutdown();
@@ -10,4 +11,5 @@ namespace QuickMenu {
     bool GoodRenderUsedLastFrame();
     bool GoodRenderDepthLastFrame();
     uint64_t GoodRenderWorldPasses();
+    TrailStreaming::Diagnostics TrailDataDiagnostics();
 }

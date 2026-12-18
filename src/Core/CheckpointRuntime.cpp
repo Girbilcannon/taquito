@@ -25,7 +25,7 @@ struct Node {
     const std::string& Key()const{return marker?marker->stateKey:trailKey;}
     uint32_t Map()const{return marker?marker->map:trail->map;}
     const void* Identity()const{return marker?static_cast<const void*>(marker):trail;}
-    bool Eligible()const{return marker?AttributeRuntime::Available(*marker):AttributeRuntime::Available(*trail);}
+    bool Eligible()const{return marker?AttributeRuntime::Available(*marker):(trail->geometryResident&&AttributeRuntime::Available(*trail));}
 };
 struct Contact {bool initialized=false,inside=false;};
 struct Run {
@@ -196,8 +196,8 @@ void DefinitionWarnings(TacoPack::Pack&pack,const TacoPack::Style&style,const st
         "cpReset requires a valid triggerRange or autoTrigger=true; reset action disabled", "cpColor must be eight RRGGBBAA hex digits; using ordinary color",
         "cpPreColor must be eight RRGGBBAA hex digits; using ordinary color", "cpRadius must be positive finite meters; using 2",
         "nextCheckCount must be a nonnegative integer; using 2", "nextCheck contains an invalid GUID; invalid links ignored"};
-    const char*extra[]={"cpTrigger must be auto or manual","cpSegments contains invalid GUIDs","cpSegmentIds contains invalid GUIDs","cpTrailMap must be standard or followsWorld","drawSpeed must be nonnegative finite"};
-    for(size_t i=0;i<5;++i)if(errors&(256u<<i))pack.diagnostics.push_back("Checkpoint: "+std::string(extra[i]));
+    const char*extra[]={"cpTrigger must be auto or manual","cpSegments contains invalid GUIDs","cpSegmentIds contains invalid GUIDs","","drawSpeed must be nonnegative finite"};
+    for(size_t i=0;i<5;++i)if(i!=3&&(errors&(256u<<i)))pack.diagnostics.push_back("Checkpoint: "+std::string(extra[i]));
     for(size_t i=0;i<8;++i)if(errors&(1u<<i))pack.diagnostics.push_back("Entry "+(guid.empty()?std::string("(no GUID)"):guid)+": "+labels[i]);
 }
 std::string Hash(const std::string& text) {
@@ -271,7 +271,7 @@ bool ReadMemory(Graph&g,Run&r,SavedRun&saved) {
     const auto&reveals=json.get<jsonxx::Object>("revealedMilliseconds");
     for(const auto&[key,value]:reveals.kv_map()){
         if(saved.completed.empty()||!allowed.count(key)||!g.segments.count(key)||!reveals.has<jsonxx::Number>(key))return invalid();const auto ms=reveals.get<jsonxx::Number>(key);
-        if(!std::isfinite(ms)||ms<0||ms>604800000)return invalid();saved.reveals[key]=ms/1000;
+        if(!std::isfinite(ms)||ms<0||ms>604800000)return invalid();saved.reveals[key]=static_cast<double>(ms/1000);
     }
     saved.signature=r.signature;return true;
 }
@@ -457,7 +457,7 @@ void CheckpointRuntime::SetContext(const std::string&character,uint32_t shard,ui
         if(it!=savedRuns.end()&&it->second.signature==r.signature)Restore(g,r,it->second);else{SavedRun disk;if(ReadMemory(g,r,disk))Restore(g,r,disk);}}
 }
 double CheckpointRuntime::RevealLimit(const TacoPack::Trail&trail,const std::vector<TacoPack::Vec3>&strip,bool map){
-    if(!trail.style.cpTrail||(map&&!trail.style.cpFollowsWorld))return std::numeric_limits<double>::infinity();
+    if(map||!trail.style.cpTrail)return std::numeric_limits<double>::infinity();
     const auto pi=trailPacks.find(&trail);if(pi==trailPacks.end())return 0;
     const auto&g=graphs[pi->second];const auto id=g.stripIds.find(&strip);if(id==g.stripIds.end())return 0;
     const auto seg=g.segments.find(id->second);if(seg==g.segments.end())return 0;

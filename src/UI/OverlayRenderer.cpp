@@ -1,12 +1,15 @@
 #include "OverlayRenderer.h"
 #include "MapTrailRibbon.h"
 #include "../Core/VisualAttributes.h"
+#include "../Core/AppSettings.h"
 #include "../Core/AttributeRuntime.h"
+#include "../Core/MarkerActions.h"
 #include "../Core/CheckpointRuntime.h"
 #include "../Core/MapTrailVisuals.h"
 #include "../imgui/imgui.h"
 #include <wincodec.h>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
@@ -62,15 +65,15 @@ bool ClipNear(const Projection& proj, Vec3& a, Vec3& b) {
     return true;
 }
 struct MapProjection {
+    static constexpr float UnitsPerMeter=1.0f / (.0254f * 24.0f);
     ImVec2 center, min, max;
     float scale = 0, rotation = 0;
     Vec3 avatar;
     Mumble::Vector2 offset{};
     bool valid = false;
     ImVec2 Screen(Vec3 p) const {
-        const float units = 1.0f / (.0254f * 24.0f);
-        float dx = (p.x-avatar.x)*units - offset.X;
-        float dy = -(p.z-avatar.z)*units - offset.Y;
+        float dx = (p.x-avatar.x)*UnitsPerMeter - offset.X;
+        float dy = -(p.z-avatar.z)*UnitsPerMeter - offset.Y;
         float c=std::cos(rotation), s=std::sin(rotation);
         return {center.x+(dx*c-dy*s)*scale,center.y+(dx*s+dy*c)*scale};
     }
@@ -100,6 +103,82 @@ bool Clip(ImVec2& a, ImVec2& b, ImVec2 mn, ImVec2 mx) {
     auto edge=[&](float p,float q) { if (std::abs(p)<1e-6f) return q>=0; float r=q/p; if(p<0) t0=std::max(t0,r); else t1=std::min(t1,r); return t0<=t1; };
     if(!edge(-dx,a.x-mn.x)||!edge(dx,mx.x-a.x)||!edge(-dy,a.y-mn.y)||!edge(dy,mx.y-a.y)) return false;
     ImVec2 orig=a; b={orig.x+t1*dx,orig.y+t1*dy}; a={orig.x+t0*dx,orig.y+t0*dy}; return true;
+}
+void DrawMapTrigger(ImDrawList* draw,const MapProjection& mp,Vec3 position,float meters,unsigned& budget,ImU32 color,float width) {
+    const auto center=mp.Screen(position);
+    const float radius=meters*MapProjection::UnitsPerMeter*mp.scale;
+    if(!std::isfinite(center.x)||!std::isfinite(center.y)||!std::isfinite(radius)||radius<.75f ||
+       !mp.Inside(center,radius+1))return;
+    // Skip circles that fully enclose the view (no visible edge).
+    const double x=std::max(std::abs(double(center.x)-mp.min.x),std::abs(double(center.x)-mp.max.x));
+    const double y=std::max(std::abs(double(center.y)-mp.min.y),std::abs(double(center.y)-mp.max.y));
+    if(std::hypot(x,y)+1<radius)return;
+    --budget;
+    draw->PushClipRect(mp.min,mp.max,true);
+    draw->AddCircle(center,radius,color,32,width);
+    draw->PopClipRect();
+}
+void DrawWorldTrigger(ImDrawList* draw,const Projection& proj,ImVec2 display,Vec3 position,float radius,unsigned& budget,ImU32 color,float width,Renderer::WorldPass::Quad worldQuad) {
+    const float depth=proj.Depth(position);
+    if(!std::isfinite(depth)||depth+radius<=.051f)return;
+    // Project a bounding box for quick rejection, including partially visible
+    // spheres whose centers are off screen. Near-plane intersections fall
+    // through to segment clipping.
+    if(depth>1.733f*radius+.051f) {
+        ImVec2 lo{display.x,display.y},hi{0,0};
+        bool projected=true;
+        for(int corner=0;corner<8;++corner) {
+            ImVec2 pt;
+            const Vec3 v{position.x+((corner&1)?radius:-radius),position.y+((corner&2)?radius:-radius),
+                position.z+((corner&4)?radius:-radius)};
+            if(!proj.Screen(v,pt)){projected=false;break;}
+            lo={std::min(lo.x,pt.x),std::min(lo.y,pt.y)};
+            hi={std::max(hi.x,pt.x),std::max(hi.y,pt.y)};
+        }
+        // Initial bounds sit at opposite screen edges; strict equality at
+        // those edges also rules out boxes completely outside the viewport.
+        if(projected&&(lo.x>=display.x||lo.y>=display.y||hi.x<=0||hi.y<=0||
+           std::max(hi.x-lo.x,hi.y-lo.y)<1.5f))return;
+    }
+    --budget;
+    constexpr int Steps=24;
+    static const auto circle=[] {
+        std::array<ImVec2,Steps> points{};
+        for(int i=0;i<Steps;++i){
+            const float angle=2*Pi*i/Steps;
+            points[i]={std::cos(angle),std::sin(angle)};
+        }
+        return points;
+    }();
+    // Three great circles show the actual spherical contact boundary without
+    // fill, textures, marker offsets, or any effect on the game camera.
+    for(int plane=0;plane<3;++plane) {
+        const auto point=[&](int i) {
+            const float x=radius*circle[i].x,y=radius*circle[i].y;
+            return Vec3{position.x+(plane!=2?x:0),position.y+(plane==1?0:plane==2?x:y),
+                position.z+(plane==0?0:y)};
+        };
+        for(int i=0;i<Steps;++i) {
+            auto a=point(i),b=point((i+1)%Steps);
+            ImVec2 sa,sb;
+            if(!ClipNear(proj,a,b)||!proj.Screen(a,sa)||!proj.Screen(b,sb)||!Clip(sa,sb,{0,0},display) ||
+               !std::isfinite(sa.x)||!std::isfinite(sa.y)||!std::isfinite(sb.x)||!std::isfinite(sb.y))continue;
+            if(!worldQuad) {draw->AddLine(sa,sb,color,width);continue;}
+            const auto mid=Lerp(a,b,.5f);
+            const auto side=Normal(Cross(Sub(b,a),Sub(mid,proj.cam)));
+            const float half=width*.5f/std::max(1.0f,proj.focal);
+            // Vary world width with depth to keep the guide thin on screen.
+            // Good Render depth-tests the full segment against scene objects.
+            const float ha=half*proj.Depth(a),hb=half*proj.Depth(b);
+            const float quad[4][3]={
+                {a.x-side.x*ha,a.y-side.y*ha,a.z-side.z*ha},
+                {b.x-side.x*hb,b.y-side.y*hb,b.z-side.z*hb},
+                {b.x+side.x*hb,b.y+side.y*hb,b.z+side.z*hb},
+                {a.x+side.x*ha,a.y+side.y*ha,a.z+side.z*ha}
+            };
+            worldQuad(quad,nullptr,nullptr,color);
+        }
+    }
 }
 float SignedArea(ImVec2 a,ImVec2 b,ImVec2 c) {
     return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
@@ -261,7 +340,39 @@ void Renderer::ClearTextures(const char* reason) {
     pendingTextures_.clear(); pendingTextureKeys_.clear();
 }
 void Renderer::RequestTextureClear() { clearTexturesNextFrame_ = true; }
-void Renderer::Shutdown() { ClearTextures("shutdown"); digests_.Reset(); savedMapSampler_.Reset(); mapSampler_.Reset(); device_.Reset(); api_=nullptr; }
+void Renderer::Shutdown() {
+    ClearTextures("shutdown"); digests_.Reset(); savedMapSampler_.Reset(); mapSampler_.Reset(); device_.Reset(); api_=nullptr;
+    mapCalibration_={};mapWindowDpi_=mapDpiWidth_=mapDpiHeight_=0;
+    nextMapDpiCheck_=0;mapDpiProbeEnabled_=false;
+}
+void Renderer::UpdateMapCalibration(float interfaceScale,float width,float height,bool useDpi) {
+    // Normal Nexus/UI pass only. The Good Render callback reads the cached
+    // calibration and never queries windows, settings or the swap chain here.
+    const auto now=GetTickCount64();
+    if(useDpi && (!mapDpiProbeEnabled_ || now>=nextMapDpiCheck_ ||
+                  width!=mapDpiWidth_ || height!=mapDpiHeight_)) {
+        mapWindowDpi_=0;
+        using WindowDpiFn=UINT (WINAPI*)(HWND);
+        // Resolve dynamically: older Windows and compatibility runtimes may
+        // not expose this API. No new mandatory DLL import is introduced.
+        static const auto getWindowDpi=[]() -> WindowDpiFn {
+            const auto user32=GetModuleHandleW(L"user32.dll");
+            return user32 ? reinterpret_cast<WindowDpiFn>(GetProcAddress(user32,"GetDpiForWindow")) : nullptr;
+        }();
+        auto* swap=api_ ? static_cast<IDXGISwapChain*>(api_->SwapChain) : nullptr;
+        DXGI_SWAP_CHAIN_DESC desc{};
+        if(getWindowDpi && swap && SUCCEEDED(swap->GetDesc(&desc)) && desc.OutputWindow)
+            mapWindowDpi_=static_cast<float>(getWindowDpi(desc.OutputWindow));
+        nextMapDpiCheck_=now+500; // Monitor/DPI changes settle without polling per asset or frame.
+    }
+    mapDpiProbeEnabled_=useDpi;mapDpiWidth_=width;mapDpiHeight_=height;
+    float nexusScale=0;
+    if(useDpi && (!std::isfinite(mapWindowDpi_) || mapWindowDpi_<24 || mapWindowDpi_>768) && api_ && api_->DataLink_Get) {
+        const auto* link=static_cast<const NexusLinkData_t*>(api_->DataLink_Get(DL_NEXUS_LINK));
+        if(link)nexusScale=link->Scaling;
+    }
+    mapCalibration_=MapCalibration::Calibrate(interfaceScale,width,height,useDpi,mapWindowDpi_,nexusScale);
+}
 Renderer::Image* Renderer::Texture(const TacoPack::Pack& pack,const std::string& name) {
     if(!device_||name.empty())return nullptr;
     const auto key=pack.path.string()+"|"+name;
@@ -339,7 +450,7 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
                     float miniIconSize, float bigIconSize, float miniTrailSize, float bigTrailSize,
                     float worldIconSize, float worldTrailSize,
                     bool playerBubble, float bubbleRadius, float bubbleFeather, bool blishMapTrails,
-                    float worldMarkerDistance,float worldTrailDistance,const WorldPass* worldPass,float verticalOffset) {
+                    float worldMarkerDistance,float worldTrailDistance,const WorldPass* worldPass,float verticalOffset,const AssetSelection::Index* selection) {
     // ImGui stores raw SRV pointers in its draw list. A menu click later in the
     // same frame must not release a texture until those commands are consumed.
     cachedTexturesOnly_=worldPass && worldPass->cachedTexturesOnly;
@@ -368,7 +479,13 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
             Texture(pack,request.name);
         }
     }
-    if(!map || !device_) return;
+    selectedMarkers_=selection ? selection->Markers() : 0;
+    selectedTrails_=selection ? selection->Trails() : 0;
+    if(!cachedTexturesOnly_ && device_) {
+        const auto size=ImGui::GetIO().DisplaySize;
+        UpdateMapCalibration(identity ? UIScale(identity->UISize) : 1.0f,size.x,size.y,AppSettings::Get().mapDpiScaling);
+    }
+    if(!map || !device_ || (!world&&!mini&&!big) || (selection&&!selectedMarkers_&&!selectedTrails_)) return;
     unsigned worldTileBudget = 4096; // World rendering retains its existing tile limit.
     auto io=ImGui::GetIO(); auto* draw=worldPass && worldPass->drawList ? worldPass->drawList : ImGui::GetBackgroundDrawList();
     const auto* frameCamera=worldPass ? worldPass->camera : nullptr;
@@ -390,14 +507,9 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
         // world-up cross product is needed for its screen projection.
         proj.valid=frameCamera->viewProjection && Dot(proj.forward,proj.forward)>.5f;
     }
-    const float ui=identity ? UIScale(identity->UISize) : 1;
-    // Nexus reports effective UI scaling. Do not multiply by ui a second time.
-    float mapUI=ui;
-    if(!m->Context.IsMapOpen && api_ && api_->DataLink_Get) {
-        const auto* link=static_cast<const NexusLinkData_t*>(api_->DataLink_Get(DL_NEXUS_LINK));
-        if(link && std::isfinite(link->Scaling) && link->Scaling>=.25f && link->Scaling<=8.0f)mapUI=link->Scaling;
-    }
-    if(!cachedTexturesOnly_ && !m->Context.IsMapOpen)minimapUIScale_=mapUI;
+    // The same conversion applies to both native maps. Opening the fullscreen
+    // map changes its bounds/center/zoom, never its UI/DPI calibration.
+    const float mapUI=mapCalibration_.scale;
     const auto& c=m->Context.Compass;
     MapProjection mp;
     if(c.Scale>.001f && c.Width>0 && c.Height>0) {
@@ -410,6 +522,13 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
             mp.max={io.DisplaySize.x,mp.min.y+h}; }
         mp.center={(mp.min.x+mp.max.x)*.5f,(mp.min.y+mp.max.y)*.5f}; mp.valid=true;
     }
+    const auto preview=worldPass ? worldPass->triggerPreview : TriggerRange::Options{};
+    const float rangeMultiplier=TriggerRange::Clamp(preview.multiplier),infoMultiplier=TriggerRange::Clamp(preview.infoMultiplier);
+    // Independent of marker artwork (including hidden/zero-alpha icons), but
+    // obey view visibility, ownership, category selection and the world pass.
+    const bool canDrawWorldRanges=!worldPass||!worldPass->requirePreviewDepth||worldQuad;
+    unsigned worldTriggerBudget=preview.world&&world&&worldGeometry&&proj.valid&&!m->Context.IsMapOpen&&canDrawWorldRanges ? 48u : 0u;
+    unsigned mapTriggerBudget=mp.valid&&(m->Context.IsMapOpen ? big&&preview.map : mini&&preview.mini) ? 128u : 0u;
     const float mapIconMultiplier = m->Context.IsMapOpen ? bigIconSize : miniIconSize;
     const float mapTrailMultiplier = m->Context.IsMapOpen ? bigTrailSize : miniTrailSize;
     const auto mapDisplaySize = [&](const TacoPack::Style& style,float multiplier) {
@@ -423,7 +542,7 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
     float stickyNearestMeters = std::numeric_limits<float>::infinity();
     Image* stickyImage = nullptr;
     if (world && !m->Context.IsMapOpen && io.DisplaySize.x>0 && io.DisplaySize.y>0) {
-        for (const auto& pack : packs) for (const auto& p : pack.markers) {
+        for (const auto& pack : packs) for (const auto& p : AssetSelection::Markers(pack,selection)) {
             if (p.map!=map || !p.style.inWorld || !AttributeRuntime::Visible(p) || p.asset.empty() ||
                 std::clamp(p.style.alpha,0.0f,1.0f)<=.01f || (CheckpointRuntime::Tint(p,p.style.tint)&255u)==0) continue;
             const Vec3 delta=Sub(p.position,avatar);
@@ -440,8 +559,8 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
     for(const auto& pack:packs) {
         if((blishMapTrails || mapSampler_) && mp.valid && (m->Context.IsMapOpen ? big : mini)) {
             if(!blishMapTrails) draw->AddCallback(BeginMapSampler,this);
-            for(const auto& t:pack.trails) {
-                if(t.map!=map || !AttributeRuntime::Visible(t) ||
+            for(const auto& t:AssetSelection::Trails(pack,selection)) {
+                if(!t.geometryResident || t.map!=map || !AttributeRuntime::Visible(t) ||
                     !(m->Context.IsMapOpen ? t.style.bigMap : t.style.miniMap)) continue;
                 Image* img=Texture(pack,t.texture);
                 // Loading/missing textures never become opaque colored bands.
@@ -450,14 +569,12 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
                     Tint(MapTrailVisuals::LineColor(img->mapColor,CheckpointRuntime::Tint(t,t.style.tint)),t.style.alpha) : 0;
                 const float lineWidth=blishMapTrails ? MapTrailVisuals::LineWidth(mapUI,mapTrailMultiplier) : 0;
                 draw->PushClipRect(mp.min,mp.max,true);
+                // Native maps always show complete eligible trail strips. World
+                // checkpoint reveal timing must not add work to this path.
                 for(const auto& strip:t.strips) {
-                    double phase=0,worldDistance=0;const double reveal=CheckpointRuntime::RevealLimit(t,strip,true);
+                    double phase=0;
                     for(size_t i=1;i<strip.size();++i) {
-                        const Vec3 worldStart=strip[i-1];Vec3 worldEnd=strip[i];
-                        const double edge=std::sqrt(static_cast<double>(Dot(Sub(worldEnd,worldStart),Sub(worldEnd,worldStart))));
-                        if(worldDistance>=reveal)break;
-                        if(edge>0&&worldDistance+edge>reveal)worldEnd=Lerp(worldStart,worldEnd,static_cast<float>((reveal-worldDistance)/edge));
-                        worldDistance+=edge;
+                        const Vec3 worldStart=strip[i-1],worldEnd=strip[i];
                         ImVec2 a=mp.Screen(worldStart), b=mp.Screen(worldEnd);
                         const ImVec2 original=a;
                         const float fullLength=std::hypot(b.x-a.x,b.y-a.y);
@@ -480,8 +597,8 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
             }
             if(!blishMapTrails) draw->AddCallback(EndMapSampler,this);
         }
-        for(const auto& t:pack.trails) {
-            if(t.map!=map || !AttributeRuntime::Visible(t)) continue;
+        for(const auto& t:AssetSelection::Trails(pack,selection)) {
+            if(!t.geometryResident || t.map!=map || !AttributeRuntime::Visible(t)) continue;
             bool inWorld=world && worldGeometry && proj.valid && t.style.inWorld && !m->Context.IsMapOpen;
             if(!inWorld) continue;
             Image* img=Texture(pack,t.texture); auto* texture=img ? img->view.Get():nullptr;
@@ -523,8 +640,18 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
             }
 
         }
-        for(const auto& p:pack.markers) {
+        for(const auto& p:AssetSelection::Markers(pack,selection)) {
             if(p.map!=map || !AttributeRuntime::Visible(p)) continue;
+            if(worldTriggerBudget||mapTriggerBudget) {
+                const auto radii=MarkerActions::Preview(p.style,rangeMultiplier,infoMultiplier);
+                const auto drawRange=[&](float radius,ImU32 color,float width) {
+                    if(radius<=0)return;
+                    if(worldTriggerBudget)DrawWorldTrigger(draw,proj,io.DisplaySize,p.position,radius,worldTriggerBudget,color,width,worldQuad);
+                    if(mapTriggerBudget)DrawMapTrigger(draw,mp,p.position,radius,mapTriggerBudget,color,width);
+                };
+                drawRange(radii.trigger,TriggerRange::TriggerColor,1.9f);
+                drawRange(radii.info,TriggerRange::InfoColor,1.15f);
+            }
             bool inWorld=world && worldGeometry && proj.valid && p.style.inWorld && !m->Context.IsMapOpen &&
                 !(&p==stickyMarker && p.style.stickyHideOriginal);
             bool onMap=mp.valid && (m->Context.IsMapOpen ? big && p.style.bigMap : mini && p.style.miniMap);

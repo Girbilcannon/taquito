@@ -3,6 +3,8 @@
 #include "AddonLifetime.h"
 #include <algorithm>
 #include <compare>
+#include <map>
+#include <set>
 #include <unordered_map>
 #include <utility>
 
@@ -11,14 +13,25 @@ struct Rule {
     uint32_t id=0;int32_t bit=-1;
     auto operator<=>(const Rule&)const=default;
 };
+struct Collection {
+    TacoPack::Category* category=nullptr;
+    std::vector<Rule> bits;
+    size_t remaining=0;
+};
+using DirectRules=std::unordered_map<const TacoPack::Category*,std::vector<Rule>>;
 struct State {
     std::shared_ptr<const AccountApi::Snapshot> account;
     std::vector<TacoPack::Category*> roots,complete;
-    std::unordered_map<const TacoPack::Category*,std::vector<Rule>> direct;
-    // Entity-local provisional activation, matching Pathing's _triggered flag.
-    // Cleared before pack pointers are replaced; never serialized as official API progress.
+    DirectRules direct;
+    // Whole-ID triggers are entity-local, as in Pathing. They are never proof
+    // that an achievement/collection category has been completed.
     std::unordered_map<const TacoPack::Marker*,Rule> pending;
-    std::unordered_map<TacoPack::Category*,Rule> activated;
+    // An explicit bit identifies an objective, including duplicate representations
+    // of it. Do not synthesize bits from marker counts, GUIDs or API current/max.
+    std::set<Rule> pendingBits;
+    std::vector<Collection> collections;
+    std::map<Rule,std::vector<size_t>> collectionsByBit;
+    std::vector<TacoPack::Category*> activated;
     size_t markers=0,trails=0;
     bool resetContact=false;
 };
@@ -33,25 +46,8 @@ bool Complete(Rule rule) {
     return rule.bit>=0&&std::binary_search(progress.bits.begin(),progress.bits.end(),static_cast<uint32_t>(rule.bit));
 }
 Rule Effective(const TacoPack::Style& style){return {style.achievementId,style.achievementBit};}
-bool Covered(Rule item,Rule activated){return item.id==activated.id&&(activated.bit<0||item.bit==activated.bit);}
-bool Compatible(const TacoPack::Category& category,Rule rule) {
-    if(category.ownAchievementRule&&category.style.achievementId&&!Covered(Effective(category.style),rule))return false;
-    if(const auto found=state.direct.find(&category);found!=state.direct.end())for(auto item:found->second)if(!Covered(item,rule))return false;
-    for(const auto& child:category.children)if(!Compatible(*child,rule))return false;
-    return true;
-}
-TacoPack::Category* ActivationTarget(const TacoPack::Marker& marker) {
-    const auto rule=Effective(marker.style);auto* direct=marker.category;
-    if(!direct)return nullptr;
-    for(auto* category=direct;category;category=category->parent) {
-        const bool owns=rule.bit>=0?category->ownAchievementBit:category->ownAchievementId;
-        if(owns&&Effective(category->style)==rule&&!category->separator&&Compatible(*category,rule))return category;
-    }
-    // A per-POI rule may have no owning category attribute. Only disable its
-    // direct category when everything below it belongs to the same objective.
-    return !direct->separator&&Compatible(*direct,rule)?direct:nullptr;
-}
-void ClearActivated(){for(const auto& [category,rule]:state.activated)category->achievementActivated=false;state.activated.clear();}
+bool LocalBit(Rule rule){return rule.id&&rule.bit>=0&&state.pendingBits.contains(rule);}
+void ClearActivated(){for(auto* category:state.activated)category->achievementActivated=false;state.activated.clear();}
 struct Summary {bool all=true,achievement=false;};
 Summary Branch(TacoPack::Category& category) {
     Summary result;
@@ -71,6 +67,58 @@ void Rebuild() {
     for(auto* category:state.complete)category->achievementComplete=false;
     state.complete.clear();for(auto* root:state.roots)Branch(*root);
 }
+void ActivateCollection(Collection& collection) {
+    if(!collection.remaining&&!collection.category->achievementComplete&&!collection.category->achievementActivated) {
+        collection.category->achievementActivated=true;state.activated.push_back(collection.category);
+    }
+}
+void RefreshCollections() {
+    ClearActivated();
+    for(auto& collection:state.collections) {
+        collection.remaining=0;
+        for(auto rule:collection.bits)collection.remaining+=!Complete(rule)&&!LocalBit(rule);
+        ActivateCollection(collection);
+    }
+}
+// A local collection is a pure, explicitly bit-addressed branch for one
+// achievement. Whole-ID category headings and whole-ID route trails may wrap
+// the bits, but an unaddressed marker, unrelated asset/achievement or unresolved
+// explicit child objective prevents inferring completion of that ancestor.
+struct BitSummary {
+    bool safe=true;
+    uint32_t id=0;
+    std::vector<Rule> bits;
+    void Add(Rule rule,bool requireBit) {
+        if(!rule.id){safe=false;return;}
+        if(id&&id!=rule.id)safe=false;
+        if(!id)id=rule.id;
+        if(rule.bit>=0)bits.push_back(rule);
+        else if(requireBit)safe=false;
+    }
+};
+BitSummary BuildCollections(TacoPack::Category& category,const DirectRules& markers,const DirectRules& trails) {
+    BitSummary summary;
+    if(category.ownAchievementRule&&category.style.achievementId)summary.Add(Effective(category.style),false);
+    if(const auto found=markers.find(&category);found!=markers.end())for(auto rule:found->second)summary.Add(rule,true);
+    if(const auto found=trails.find(&category);found!=trails.end())for(auto rule:found->second)summary.Add(rule,false);
+    for(auto& child:category.children) {
+        const auto below=BuildCollections(*child,markers,trails);
+        summary.safe&=below.safe;
+        if(below.id){if(summary.id&&summary.id!=below.id)summary.safe=false;if(!summary.id)summary.id=below.id;}
+        summary.bits.insert(summary.bits.end(),below.bits.begin(),below.bits.end());
+    }
+    std::sort(summary.bits.begin(),summary.bits.end());
+    summary.bits.erase(std::unique(summary.bits.begin(),summary.bits.end()),summary.bits.end());
+    // A separate whole-ID child with no identified bits is still an unknown
+    // requirement, even if a sibling has usable bit IDs.
+    if(summary.id&&summary.bits.empty()&&category.ownAchievementRule&&category.style.achievementId)summary.safe=false;
+    if(summary.safe&&!summary.bits.empty()&&!category.separator) {
+        const auto index=state.collections.size();
+        state.collections.push_back({&category,summary.bits,0});
+        for(auto rule:summary.bits)state.collectionsByBit[rule].push_back(index);
+    }
+    return summary;
+}
 bool SameProgress(const AccountApi::Snapshot& a,const AccountApi::Snapshot& b) {
     if(a.achievementsReady!=b.achievementsReady||a.achievements.size()!=b.achievements.size())return false;
     for(const auto& [id,p]:a.achievements) {
@@ -81,20 +129,22 @@ bool SameProgress(const AccountApi::Snapshot& a,const AccountApi::Snapshot& b) {
     return true;
 }
 }
-void AchievementRuntime::Clear(){for(auto* category:state.complete)category->achievementComplete=false;ClearActivated();state.account.reset();state.roots.clear();state.complete.clear();state.direct.clear();state.pending.clear();state.markers=state.trails=0;state.resetContact=false;}
+void AchievementRuntime::Clear(){for(auto* category:state.complete)category->achievementComplete=false;ClearActivated();state.account.reset();state.roots.clear();state.complete.clear();state.direct.clear();state.pending.clear();state.pendingBits.clear();state.collections.clear();state.collectionsByBit.clear();state.markers=state.trails=0;state.resetContact=false;}
 void AchievementRuntime::Load(const std::vector<TacoPack::Pack>& packs) {
     Clear();state.account=AccountApi::GetSnapshot();
+    DirectRules markers,trails;
     for(const auto& pack:packs) {
         for(const auto& root:pack.root.children)state.roots.push_back(root.get());
-        for(const auto& marker:pack.markers)if(marker.category){state.direct[marker.category].push_back(Effective(marker.style));state.markers+=marker.style.achievementId!=0;}
-        for(const auto& trail:pack.trails)if(trail.category){state.direct[trail.category].push_back(Effective(trail.style));state.trails+=trail.style.achievementId!=0;}
+        for(const auto& marker:pack.markers)if(marker.category){const auto rule=Effective(marker.style);state.direct[marker.category].push_back(rule);markers[marker.category].push_back(rule);state.markers+=rule.id!=0;}
+        for(const auto& trail:pack.trails)if(trail.category){const auto rule=Effective(trail.style);state.direct[trail.category].push_back(rule);trails[trail.category].push_back(rule);state.trails+=rule.id!=0;}
     }
-    // Many thousands of assets share a category rule. Evaluate each distinct rule
-    // once per category/API revision rather than rescanning trails on every click.
-    for(auto& [category,rules]:state.direct) {
-        std::sort(rules.begin(),rules.end());rules.erase(std::unique(rules.begin(),rules.end()),rules.end());
+    // Deduplicate category rules once. Neither ordinary frames nor preset clicks
+    // rescan assets/points to infer a collection's requirements.
+    for(auto* rules:{&state.direct,&markers,&trails})for(auto& [category,values]:*rules) {
+        std::sort(values.begin(),values.end());values.erase(std::unique(values.begin(),values.end()),values.end());
     }
-    Rebuild();
+    for(auto* root:state.roots)BuildCollections(*root,markers,trails);
+    Rebuild();RefreshCollections();
 }
 bool AchievementRuntime::Update() {
     const bool reset=std::exchange(state.resetContact,false);
@@ -102,28 +152,34 @@ bool AchievementRuntime::Update() {
     if(state.account&&state.account->generation==next->generation&&state.account->revision==next->revision)return reset;
     const bool changed=state.account&&(state.account->generation!=next->generation||state.account->accountId!=next->accountId);
     const bool contactChanged=!state.account||changed||!SameProgress(*state.account,*next);
-    if(changed){state.pending.clear();ClearActivated();}
+    if(changed){state.pending.clear();state.pendingBits.clear();ClearActivated();}
     state.account=std::move(next);
     for(auto it=state.pending.begin();it!=state.pending.end();) {
         if(Complete(it->second))it=state.pending.erase(it);else ++it;
     }
-    for(auto it=state.activated.begin();it!=state.activated.end();) {
-        if(Complete(it->second)){it->first->achievementActivated=false;it=state.activated.erase(it);}else ++it;
+    for(auto it=state.pendingBits.begin();it!=state.pendingBits.end();) {
+        if(Complete(*it))it=state.pendingBits.erase(it);else ++it;
     }
-    Rebuild();return reset||contactChanged;
+    Rebuild();RefreshCollections();return reset||contactChanged;
 }
 bool AchievementRuntime::OfficialHidden(const TacoPack::Style& style){return Complete(Effective(style));}
-bool AchievementRuntime::Hidden(const TacoPack::Marker& marker){return Complete(Effective(marker.style))||state.pending.contains(&marker);}
-bool AchievementRuntime::Hidden(const TacoPack::Trail& trail){return Complete(Effective(trail.style));}
+bool AchievementRuntime::Hidden(const TacoPack::Marker& marker){const auto rule=Effective(marker.style);return Complete(rule)||LocalBit(rule)||state.pending.contains(&marker);}
+bool AchievementRuntime::Hidden(const TacoPack::Trail& trail){const auto rule=Effective(trail.style);return Complete(rule)||LocalBit(rule);}
 bool AchievementRuntime::Activate(const TacoPack::Marker& marker) {
-    if(!marker.style.achievementId||Complete(Effective(marker.style))||!state.pending.emplace(&marker,Effective(marker.style)).second)return false;
-    if(auto* category=ActivationTarget(marker)){state.activated[category]=Effective(marker.style);category->achievementActivated=true;}
+    const auto rule=Effective(marker.style);
+    if(!rule.id||Complete(rule)||LocalBit(rule)||!state.pending.emplace(&marker,rule).second)return false;
+    if(rule.bit>=0&&state.pendingBits.insert(rule).second) {
+        if(const auto found=state.collectionsByBit.find(rule);found!=state.collectionsByBit.end())for(auto index:found->second) {
+            auto& collection=state.collections[index];if(collection.remaining)--collection.remaining;
+            ActivateCollection(collection);
+        }
+    }
     return true;
 }
-void AchievementRuntime::ResetTemporary(){state.pending.clear();ClearActivated();state.resetContact=true;}
+void AchievementRuntime::ResetTemporary(){state.pending.clear();state.pendingBits.clear();RefreshCollections();state.resetContact=true;}
 bool AchievementRuntime::ApplyCompletedSelections() {
     bool changed=false;for(auto* category:state.complete)if(category->visible){category->visible=false;changed=true;}
-    for(const auto& [category,rule]:state.activated)if(category->visible){category->visible=false;changed=true;}
+    for(auto* category:state.activated)if(category->visible){category->visible=false;changed=true;}
     return changed;
 }
-AchievementRuntime::Diagnostics AchievementRuntime::GetDiagnostics(){return {state.markers,state.trails,state.pending.size(),state.complete.size()};}
+AchievementRuntime::Diagnostics AchievementRuntime::GetDiagnostics(){return {state.markers,state.trails,state.pending.size(),state.complete.size(),state.pendingBits.size(),state.collections.size()};}

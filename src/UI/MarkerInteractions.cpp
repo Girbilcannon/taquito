@@ -122,17 +122,18 @@ void MarkerInteractions::Reset() {
     notification.clear();notificationUntil=0;lastAutomatic=-10;resetNotification=false;
 }
 void MarkerInteractions::CopyCategory(const std::string& text,const std::string& message) {Copy(text,message);}
-void MarkerInteractions::Render(const std::vector<TacoPack::Pack>& packs,const Mumble::Data* mumble,bool enabled,void (*save)(),void (*categoryChanged)()) {
+void MarkerInteractions::Render(const std::vector<TacoPack::Pack>& packs,const Mumble::Data* mumble,bool enabled,void (*save)(),void (*categoryChanged)(),const AssetSelection::Index* assets) {
     PieUIBridge::Poll(ImGui::GetTime());
     const bool interact=requested.exchange(false,std::memory_order_acq_rel);
     const bool active=enabled && mumble && mumble->UITick && mumble->Context.MapID &&
         mumble->Context.IsGameFocused && !mumble->Context.IsMapOpen;
     const TacoPack::Vec3 player=mumble ? TacoPack::Vec3{mumble->AvatarPosition.X,mumble->AvatarPosition.Y,mumble->AvatarPosition.Z} : TacoPack::Vec3{};
-    const auto selection=proximity.Update(packs,mumble ? mumble->Context.MapID : 0,player,active,AttributeRuntime::InteractionAvailable);
+    const auto& settings=AppSettings::Get();
+    const auto selection=proximity.Update(packs,mumble ? mumble->Context.MapID : 0,player,active,
+        AttributeRuntime::InteractionAvailable,assets,settings.triggerRange.multiplier,settings.triggerRange.infoMultiplier);
     if(active) for(auto it=dismissed.begin();it!=dismissed.end();) {
         if(!proximity.IsInfoInside(*it)) it=dismissed.erase(it);else ++it;
     }
-    const auto& settings=AppSettings::Get();
     const bool mayCopy=active && !mumble->Context.IsTextboxFocused &&
         settings.clipboardMode!=AppSettings::ClipboardMode::Never && !ImGui::GetIO().WantTextInput;
     const bool mayActivate=active && !mumble->Context.IsTextboxFocused && !ImGui::GetIO().WantTextInput;

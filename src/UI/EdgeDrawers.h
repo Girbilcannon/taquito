@@ -48,7 +48,7 @@ inline ImVec2 Limit(Id id){
     auto screen=ImGui::GetIO().DisplaySize;const auto edge=static_cast<int>(Config(id).edge);const auto strip=State().strips[edge];
     return {std::max(1.0f,screen.x-(edge<2?strip.x:0)),std::max(1.0f,screen.y-(edge>=2?strip.y:0))};
 }
-inline ImVec2 Position(int edge,float offset,ImVec2 size,ImVec2 screen,ImVec2 strip,float progress){
+inline ImVec2 Position(int edge,float offset,ImVec2 size,ImVec2 screen,ImVec2 /*strip*/,float progress){
     const float t=(std::clamp(offset,-1.0f,1.0f)+1)*.5f;
     const float ease=Ease(progress);
     if(edge==0)return {-size.x*(1-ease),(screen.y-size.y)*t};

@@ -16,6 +16,8 @@
 #include "../Core/AppRuntime.h"
 #include "../Core/AppSettings.h"
 #include "../Core/CategorySearch.h"
+#include "../Core/AssetSelection.h"
+#include "../Core/TrailStreaming.h"
 #include "../Core/MapNames.h"
 #include "../Core/MarkerPack.h"
 #include "../Core/OnlinePacks.h"
@@ -77,6 +79,10 @@ struct SearchState {
     CategorySearch::MapMatches mapMatches;
     bool mapIndexDirty=true;
 };
+AddonLifetime::Storage<TrailStreaming> trailsStorage;
+auto& trailData=trailsStorage.Get();
+AddonLifetime::Storage<AssetSelection::Index> assetsStorage;
+auto& assets=assetsStorage.Get();
 AddonLifetime::Storage<SearchState> searchStorage;
 auto& search=searchStorage.Get();
 
@@ -104,11 +110,13 @@ void OnGoodRenderMoment(const good_render::Moment* moment) {
     frame.up={camera.up[0],camera.up[1],camera.up[2]};
     Renderer::WorldPass pass{moment->draw_list,&frame,true,false,true};
     const auto& s=good.settings;
+    pass.triggerPreview=s.triggerRange;
+    pass.requirePreviewDepth=s.goodRenderDepth;
     if(s.goodRenderDepth && moment->linear_depth)pass.worldQuad=moment->world_quad;
     renderer.Draw(packs,&good.mumble,good.hasIdentity ? &good.identity : nullptr,
         s.renderingEnabled&&s.world,false,false,s.miniIconSize,s.bigIconSize,s.miniTrailSize,s.bigTrailSize,
         s.worldIconSize,s.worldTrailSize,s.playerBubble,s.bubbleRadius,s.bubbleFeather,
-        s.mapTrailStyle==AppSettings::MapTrailStyle::BlishHUD,s.worldMarkerDistance,s.worldTrailDistance,&pass,s.worldVerticalOffset);
+        s.mapTrailStyle==AppSettings::MapTrailStyle::BlishHUD,s.worldMarkerDistance,s.worldTrailDistance,&pass,s.worldVerticalOffset,&assets);
     good.worldPasses.fetch_add(1,std::memory_order_relaxed);
     good.drewWorld.store(true,std::memory_order_release);
     good.drewDepth.store(pass.worldQuad!=nullptr,std::memory_order_release);
@@ -130,10 +138,14 @@ void StopGoodRender() {
     good.ready=false;good.drewWorld=false;good.lastFrame=false;good.drewDepth=false;good.lastDepth=false;
 }
 
+void UpdateSelectedAssets(uint32_t map){
+    if(assets.Update(map))renderer.CancelPendingTextureLoads();
+    if(packsReady){trailData.Sync(packs,assets,map);trailData.Consume(packs);}
+}
 bool UpdateSearchFilter();
 void PublishPathingState() {
     UpdateSearchFilter();
-    PathingState::Update(packs,AppSettings::Get(),AppRuntime::GetPacksDirectory(),packCatalog,packsReady);
+    PathingState::Invalidate();
     lastSharedSettings=AppSettings::Get();
 }
 void ResetSelectionContact() {
@@ -157,7 +169,7 @@ bool UpdateSearchFilter() {
     const bool changed=CategorySearch::Apply(packs,search.text.data(),enabled,byMap,map,mapName,&search.mapMatches);
     search.enabled=enabled;search.dirty=false;
     search.filterByMap=byMap;search.map=map;search.namesRevision=revision;
-    if(changed)ResetSelectionContact();
+    if(changed){assets.Invalidate();ResetSelectionContact();}
     return changed;
 }
 void CategoryChanged();
@@ -177,6 +189,8 @@ void PresetChanged(){ResetSelectionContact();CategoryChanged();}
 void Refresh() {
     if (loader.joinable()) loader.join();
     renderer.RequestTextureClear();
+    trailData.Reset();
+    assets.Clear();good.ready=false;
     { std::lock_guard lock(loadMutex); loadedPacks.reset(); }
     loading.store(true, std::memory_order_release);
     packsReady=false;
@@ -198,7 +212,10 @@ void ReceivePacks() {
     AttributeRuntime::ResetFocus();
     CheckpointRuntime::PrepareReload();
     AchievementRuntime::Clear();
+    trailData.Reset();
+    assets.Clear();
     packs = std::move(*ready);
+    assets.Build(packs);
     search.dirty=true;
     search.mapIndexDirty=true;
     AppSettings::Load(AppRuntime::GetAddonDirectory(), packs);
@@ -208,6 +225,7 @@ void ReceivePacks() {
     if(AchievementRuntime::ApplyCompletedSelections()&&Presets::Enabled())Presets::Capture(packs);
     Presets::Save();
     CheckpointRuntime::Load(packs);
+    trailData.AdoptPacks(packs);
     packCatalog=InstalledPacks::Load(AppRuntime::GetAddonDirectory()/"installed-packs.json");
     packsReady=true;
     PublishPathingState();
@@ -218,6 +236,7 @@ void ReceivePacks() {
 }
 // Show XML categories directly; Save stores visibility for the next launch.
 void CategoryChanged() {
+    assets.Invalidate();
     AchievementRuntime::ApplyCompletedSelections();
     if(packsReady&&Presets::Enabled()){Presets::Capture(packs);Presets::Save();}
     AppSettings::Save(AppRuntime::GetAddonDirectory(),packs);PublishPathingState();
@@ -336,6 +355,7 @@ void QuickMenu::Initialize() {
 }
 void QuickMenu::Shutdown() {
     StopGoodRender();
+    trailData.Shutdown();
     MapNames::Shutdown();
     // Nexus callbacks have been removed and drained before any state is freed.
     OnlinePacks::Stop();
@@ -349,6 +369,7 @@ void QuickMenu::Shutdown() {
     // snapshot again or change presets after the final save has been queued.
     MarkerInteractions::Reset();CheckpointRuntime::Clear();AttributeRuntime::ResetFocus();
     AchievementRuntime::Clear();
+    assets.Clear();
     renderer.Shutdown();packs.clear();packCatalog.clear();packsReady=false;loading=false;
     showMenu=false;toggleRequested=false;iconToggleRequested=false;
     lastIdentity.clear();character.clear();
@@ -384,6 +405,7 @@ void QuickMenu::Render() {
     if(shortcutsChanged)Save();
     auto* playableMumble=AppRuntime::GetPlayableMumble();
     if(UpdateSearchFilter())PublishPathingState();
+    UpdateSelectedAssets(playableMumble ? playableMumble->Context.MapID : 0);
 
     if(playableMumble) {
         const auto* raw=playableMumble->Identity;size_t length=0;while(length<256 && raw[length])++length;
@@ -403,11 +425,13 @@ void QuickMenu::Render() {
         now,ImGui::GetTime());
     CheckpointRuntime::SetContext(character,playableMumble ? playableMumble->Context.ShardID : 0,playableMumble ? playableMumble->Context.InstanceID : 0,ImGui::GetTime());
     const TacoPack::Vec3 player=playableMumble ? TacoPack::Vec3{playableMumble->AvatarPosition.X,playableMumble->AvatarPosition.Y,playableMumble->AvatarPosition.Z} : TacoPack::Vec3{};
-    AttributeRuntime::UpdateFocus(packs,player,playableMumble && settings.renderingEnabled && settings.world && !playableMumble->Context.IsMapOpen);
+    AttributeRuntime::UpdateFocus(packs,player,playableMumble && settings.renderingEnabled && settings.world && !playableMumble->Context.IsMapOpen,&assets);
     const bool checkpointContact=playableMumble && settings.renderingEnabled && settings.world && playableMumble->Context.IsGameFocused &&
         !playableMumble->Context.IsMapOpen && !playableMumble->Context.IsTextboxFocused && !ImGui::GetIO().WantTextInput;
     CheckpointRuntime::UpdateContact(playableMumble ? playableMumble->Context.MapID : 0,player,checkpointContact);
-    MarkerInteractions::Render(packs,playableMumble,settings.renderingEnabled&&settings.world,Save,CategoryChanged);
+    MarkerInteractions::Render(packs,playableMumble,settings.renderingEnabled&&settings.world,Save,CategoryChanged,&assets);
+    // Marker actions can change categories during this same frame.
+    UpdateSelectedAssets(playableMumble ? playableMumble->Context.MapID : 0);
     const auto mapOwner=PieUIBridge::GetMapOwnership();
     const bool drawnInMoment=good.drewWorld.exchange(false,std::memory_order_acq_rel);
     good.lastFrame.store(drawnInMoment,std::memory_order_release);
@@ -417,6 +441,8 @@ void QuickMenu::Render() {
     if(resetSubscription)DrainGoodRenderSlot();
     Renderer::WorldPass nexusPass;
     nexusPass.geometry=!drawnInMoment;
+    nexusPass.triggerPreview=settings.triggerRange;
+    nexusPass.requirePreviewDepth=settings.goodRenderDepth&&GoodRenderAvailable();
     nexusPass.prepareMipmaps=settings.renderingEnabled&&settings.world&&settings.goodRenderDepth&&GoodRenderAvailable();
     renderer.Draw(packs, playableMumble, AppRuntime::GetMumbleIdentity(),
                   settings.renderingEnabled&&settings.world, settings.renderingEnabled&&settings.mini&&!mapOwner.minimap,
@@ -425,7 +451,7 @@ void QuickMenu::Render() {
                   settings.worldIconSize, settings.worldTrailSize,
                   settings.playerBubble, settings.bubbleRadius, settings.bubbleFeather,
                   settings.mapTrailStyle==AppSettings::MapTrailStyle::BlishHUD,
-                  settings.worldMarkerDistance,settings.worldTrailDistance,&nexusPass,settings.worldVerticalOffset);
+                  settings.worldMarkerDistance,settings.worldTrailDistance,&nexusPass,settings.worldVerticalOffset,&assets);
     if(resetSubscription && good.link.block)good.slot=good_render::subscribe(*good.link.block,OnGoodRenderMoment,0);
     EdgeDrawers::SetAvailability(settings.presetsEnabled&&Presets::Enabled());
     if(EdgeDrawers::AnyEnabled()&&iconToggleRequested.exchange(false,std::memory_order_acq_rel)){
@@ -441,6 +467,13 @@ void QuickMenu::Render() {
     SettingsWindow::Render(packs,renderer,loading.load(),Refresh,Save);
     ControlHUD::Render(Save);
     MenuState::Tick();
+    // Coalesce menu/preset/filter/settings changes into one publication, and
+    // leave JSON construction asleep while Pie UI is not loaded and ready.
+    UpdateSelectedAssets(playableMumble ? playableMumble->Context.MapID : 0);
+    PathingState::SetAvailable(PieUIBridge::Present());
+    PathingState::Update(packs,settings,AppRuntime::GetPacksDirectory(),packCatalog,packsReady);
+    PathingState::UpdateRanges(packs,settings,assets,playableMumble ? playableMumble->Context.MapID : 0,
+        packsReady,mapOwner.minimap,mapOwner.worldMap,ImGui::GetTime());
     // Prepare only on Nexus's normal UI pass. The earlier game moment uses
     // this stable snapshot plus its own frame-matched camera; it never runs
     // interactions, menus, API work, pack adoption or settings saves.
@@ -457,3 +490,5 @@ bool QuickMenu::GoodRenderAvailable(){return good.slot && good.link.block && goo
 bool QuickMenu::GoodRenderUsedLastFrame(){return good.lastFrame.load(std::memory_order_acquire);}
 uint64_t QuickMenu::GoodRenderWorldPasses(){return good.worldPasses.load(std::memory_order_relaxed);}
 bool QuickMenu::GoodRenderDepthLastFrame(){return good.lastDepth.load(std::memory_order_acquire);}
+
+TrailStreaming::Diagnostics QuickMenu::TrailDataDiagnostics(){return trailData.GetDiagnostics();}

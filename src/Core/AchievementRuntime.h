@@ -13,8 +13,9 @@ bool Hidden(const TacoPack::Trail& trail);
 bool Activate(const TacoPack::Marker& marker);
 void ResetTemporary();
 // Actual confirmed/local-activation checkbox changes, captured by the preset/save path.
-// A step activation never disables a mixed collection or unrelated/non-API content.
+// Temporary bits close only fully satisfied, explicitly bit-addressed branches.
+// Whole-ID marker triggers never imply category/collection completion.
 bool ApplyCompletedSelections();
-struct Diagnostics {size_t linkedMarkers=0,linkedTrails=0,temporary=0,completedCategories=0;};
+struct Diagnostics {size_t linkedMarkers=0,linkedTrails=0,temporary=0,completedCategories=0,temporaryBits=0,bitCollections=0;};
 Diagnostics GetDiagnostics();
 }

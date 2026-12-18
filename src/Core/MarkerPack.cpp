@@ -91,6 +91,38 @@ bool Read(mz_zip_archive& zip, mz_uint i, std::vector<unsigned char>& bytes, siz
     bytes.resize(static_cast<size_t>(stat.m_uncomp_size));
     return mz_zip_reader_extract_to_mem(&zip, i, bytes.data(), bytes.size(), 0) != 0;
 }
+constexpr size_t TrailDataLimit=16*1024*1024;
+struct TrailHeader {unsigned char bytes[8]{};size_t size=0;};
+size_t Prefix(void* opaque,mz_uint64 offset,const void* data,size_t size) {
+    auto& header=*static_cast<TrailHeader*>(opaque);
+    if(offset==0){header.size=std::min(size,sizeof(header.bytes));std::memcpy(header.bytes,data,header.size);}
+    // Deliberate early stop: we need only the header, not a full decompressed
+    // allocation. Full data/CRC validation happens when this map is requested.
+    return 0;
+}
+bool ReadTrailHeader(mz_zip_archive& zip,mz_uint index,Trail& trail) {
+    mz_zip_archive_file_stat stat{};
+    if(!mz_zip_reader_file_stat(&zip,index,&stat)||stat.m_uncomp_size<=8||stat.m_uncomp_size>TrailDataLimit||
+       (stat.m_uncomp_size-8)%12||mz_zip_reader_is_file_a_directory(&zip,index))return false;
+    TrailHeader header;mz_zip_reader_extract_to_callback(&zip,index,Prefix,&header,0);
+    if(header.size!=8)return false;
+    uint32_t version=0;std::memcpy(&version,header.bytes,4);std::memcpy(&trail.map,header.bytes+4,4);
+    trail.dataCrc=stat.m_crc32;return version==0&&trail.map!=0;
+}
+bool DecodeTrail(const std::vector<unsigned char>& bytes,uint32_t map,std::vector<std::vector<Vec3>>& strips) {
+    if(bytes.size()<8||(bytes.size()-8)%12)return false;
+    uint32_t version=0,id=0;std::memcpy(&version,bytes.data(),4);std::memcpy(&id,bytes.data()+4,4);
+    if(version||!id||id!=map)return false;
+    strips.clear();strips.emplace_back();
+    for(size_t off=8;off<bytes.size();off+=12) {
+        Vec3 point;std::memcpy(&point,bytes.data()+off,12);
+        if(!std::isfinite(point.x)||!std::isfinite(point.y)||!std::isfinite(point.z)||
+           (point.x==0&&point.y==0&&point.z==0)){if(!strips.back().empty())strips.emplace_back();}
+        else strips.back().push_back(point);
+    }
+    if(strips.back().empty())strips.pop_back();
+    return !strips.empty();
+}
 using ZipIndex = std::unordered_map<std::string, mz_uint>;
 int Locate(const ZipIndex& index, const std::string& path) {
     if (!Safe(path)) return -1;
@@ -270,22 +302,24 @@ void Entries(Pack& pack, mz_zip_archive& zip, const ZipIndex& index, Node* root,
                 t.asset = Resolve(index, xmlName, A(n,"trailData"));
                 t.texture = Resolve(index, xmlName, t.style.texture);
                 if (t.asset.empty()) { pack.diagnostics.push_back("Missing trail file: " + A(n,"trailData")); continue; }
-                int idx = Locate(index, t.asset); std::vector<unsigned char> bytes;
-                if (idx < 0 || !Read(zip, static_cast<mz_uint>(idx), bytes, 16 * 1024 * 1024) || bytes.size() < 8 || (bytes.size()-8) % 12) {
-                    pack.diagnostics.push_back("Invalid trail data: " + A(n,"trailData")); continue;
+                const int idx=Locate(index,t.asset);
+                if(idx<0||!ReadTrailHeader(zip,static_cast<mz_uint>(idx),t)) {
+                    pack.diagnostics.push_back("Invalid/unsupported trail header: "+t.asset);continue;
                 }
-                uint32_t version; std::memcpy(&version, bytes.data(), 4); std::memcpy(&t.map, bytes.data()+4, 4);
-                if (version != 0 || !t.map) { pack.diagnostics.push_back("Unsupported trail header: " + t.asset); continue; }
-                t.strips.emplace_back();
-                for (size_t off = 8; off < bytes.size(); off += 12) {
-                    Vec3 point; std::memcpy(&point, bytes.data()+off, 12);
-                    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) { if (!t.strips.back().empty()) t.strips.emplace_back(); continue; }
-                    if (point.x == 0 && point.y == 0 && point.z == 0) { if (!t.strips.back().empty()) t.strips.emplace_back(); }
-                    else t.strips.back().push_back(point);
+                // Course validation/signatures require the original geometry once.
+                // These stable strip objects survive streaming; off-map point buffers
+                // are released after CheckpointRuntime::Load has indexed the course.
+                t.preserveStripLayout=t.style.cpFinish||t.style.cpTrail;
+                t.geometryResident=false;
+                if(t.preserveStripLayout) {
+                    std::vector<unsigned char> bytes;
+                    if(!Read(zip,static_cast<mz_uint>(idx),bytes,TrailDataLimit)||!DecodeTrail(bytes,t.map,t.strips)) {
+                        pack.diagnostics.push_back("Invalid checkpoint trail data: "+t.asset);continue;
+                    }
+                    t.geometryResident=true;
                 }
-                if (!t.strips.back().size()) t.strips.pop_back();
                 const bool unique=uniqueGuid(t.map,t.guid,0);
-                if (!t.strips.empty() && (unique || t.style.cpFinish || t.style.cpTrail)) pack.trails.push_back(std::move(t));
+                if(unique||t.style.cpFinish||t.style.cpTrail)pack.trails.push_back(std::move(t));
             }
         }
     }
@@ -358,6 +392,30 @@ bool ExtractAsset(const std::filesystem::path& archive, const std::string& name,
     if (idx < 0) idx = mz_zip_reader_locate_file(&zip, name.c_str(), nullptr, 0);
     bool ok = idx >= 0 && Read(zip, static_cast<mz_uint>(idx), bytes, limit);
     mz_zip_reader_end(&zip); return ok;
+}
+std::vector<TrailGeometryResult> LoadTrailGeometry(const std::filesystem::path& archive,
+    const std::vector<TrailGeometryRequest>& requests,const std::function<bool()>& cancelled) {
+    std::vector<TrailGeometryResult> result;
+    if(cancelled())return result;
+    mz_zip_archive zip{};auto path=archive.string();
+    if(!mz_zip_reader_init_file(&zip,path.c_str(),0)) {
+        for(const auto& request:requests)result.push_back({request.trail,false,{}});
+        return result;
+    }
+    struct Close {mz_zip_archive* zip;~Close(){mz_zip_reader_end(zip);}} close{&zip};
+    result.reserve(requests.size());
+    for(const auto& request:requests) {
+        if(cancelled())break;
+        TrailGeometryResult data;data.trail=request.trail;
+        int index=Safe(request.asset)?mz_zip_reader_locate_file(&zip,request.asset.c_str(),nullptr,0):-1;
+        mz_zip_archive_file_stat stat{};std::vector<unsigned char> bytes;
+        if(index>=0&&mz_zip_reader_file_stat(&zip,static_cast<mz_uint>(index),&stat)&&stat.m_crc32==request.crc&&
+           Read(zip,static_cast<mz_uint>(index),bytes,TrailDataLimit)&&!cancelled())
+            data.valid=DecodeTrail(bytes,request.map,data.strips);
+        if(cancelled())break;
+        result.push_back(std::move(data));
+    }
+    return result;
 }
 bool IsVisible(const Category* c) { if(!c)return false;for (; c; c = c->parent) if (!c->visible || c->searchFiltered) return false; return true; }
 bool HasLua(const Style& style) {

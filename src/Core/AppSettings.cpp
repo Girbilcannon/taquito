@@ -81,6 +81,8 @@ void AppSettings::Load(const std::filesystem::path& directory, std::vector<TacoP
     state.goodRenderDepth=false;
     state.searchEnabled=false;
     state.filterByMap=false;
+    state.mapDpiScaling=true;
+    state.triggerRange={};
     state.luaScriptAlerts=true;state.worldVerticalOffset=0;state.checkpointHud={};state.resetHud={};
     state.controlHudHorizontal=false;state.drawers={};state.drawerOffsets={};
     state.worldMarkerDistance=state.worldTrailDistance=1.0f;
@@ -129,6 +131,12 @@ void AppSettings::Load(const std::filesystem::path& directory, std::vector<TacoP
             state.clipboardMode=static_cast<ClipboardMode>(std::clamp(value,0,2));
         } else if (kind == "scaleBaselineV1") {
             if (!(input >> normalizedScaleBaseline)) continue;
+        } else if (kind == "triggerRangeMultiplier") {
+            float value=TriggerRange::Default;
+            if(input>>value)state.triggerRange.multiplier=TriggerRange::Clamp(value);
+        } else if (kind == "infoRangeMultiplier") {
+            float value=TriggerRange::Default;
+            if(input>>value)state.triggerRange.infoMultiplier=TriggerRange::Clamp(value);
         } else if (kind == "worldVerticalOffset") {
             float value=0;if((input>>value)&&std::isfinite(value))state.worldVerticalOffset=std::clamp(value,-2.0f,2.0f);
         } else if (kind == "miniSize" || kind == "bigSize" || kind == "miniIconSize" || kind == "miniTrailSize" ||
@@ -164,6 +172,10 @@ void AppSettings::Load(const std::filesystem::path& directory, std::vector<TacoP
             else if (kind == "goodRenderDepth") state.goodRenderDepth=value;
             else if (kind == "searchEnabled") state.searchEnabled=value;
             else if (kind == "filterByMap") state.filterByMap=value;
+            else if (kind == "mapDpiScaling") state.mapDpiScaling=value;
+            else if (kind == "triggerRangeWorld") state.triggerRange.world=value;
+            else if (kind == "triggerRangeMap") state.triggerRange.map=value;
+            else if (kind == "triggerRangeMinimap") state.triggerRange.mini=value;
             else if (kind == "luaScriptAlerts") state.luaScriptAlerts=value;
             else if (kind == "controlHudHorizontal") state.controlHudHorizontal=value;
             else if (kind == "showMarkerInfo") state.showMarkerInfo = value;
@@ -223,6 +235,12 @@ void AppSettings::Save(const std::filesystem::path& directory, const std::vector
     output << "autoTriggerPieUIMaps " << settings.autoTriggerPieUIMaps << '\n';
     output << "pieUIThemes " << settings.pieUIThemes << '\n';
     output << "goodRenderDepth " << settings.goodRenderDepth << '\n';
+    output << "mapDpiScaling " << settings.mapDpiScaling << '\n';
+    output << "triggerRangeWorld " << settings.triggerRange.world << '\n'
+           << "triggerRangeMap " << settings.triggerRange.map << '\n'
+           << "triggerRangeMinimap " << settings.triggerRange.mini << '\n'
+           << "triggerRangeMultiplier " << settings.triggerRange.multiplier << '\n'
+           << "infoRangeMultiplier " << settings.triggerRange.infoMultiplier << '\n';
     output << "searchEnabled " << settings.searchEnabled << '\n';
     output << "filterByMap " << settings.filterByMap << '\n';
     output << "luaScriptAlerts " << settings.luaScriptAlerts << "\nworldVerticalOffset " << settings.worldVerticalOffset << '\n';

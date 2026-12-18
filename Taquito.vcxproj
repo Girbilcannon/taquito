@@ -43,6 +43,7 @@
     <ClCompile Include="src\Core\ApiKeyStorage.cpp" />
     <ClCompile Include="src\Core\AccountApi.cpp" />
     <ClCompile Include="src\Core\AchievementRuntime.cpp" />
+    <ClCompile Include="src\Core\TrailStreaming.cpp" />
     <ClCompile Include="src\Core\AccountApiHttp.cpp" />
     <ClCompile Include="src\Core\MapNames.cpp" />
     <ClCompile Include="src\Core\MenuState.cpp" />
@@ -60,6 +61,7 @@
     <ClInclude Include="src\Core\AppRuntime.h" /><ClInclude Include="src\Core\AppSettings.h" /><ClInclude Include="src\Core\MarkerPack.h" /><ClInclude Include="src\Core\TextureMemory.h" /><ClInclude Include="src\Core\OnlinePacks.h" /><ClInclude Include="src\Core\InstalledPacks.h" />
     <ClInclude Include="src\UI\MarkerInteractions.h" />
     <ClInclude Include="src\Core\MarkerActions.h" />
+    <ClInclude Include="src\Core\TriggerRange.h" />
     <ClInclude Include="src\Core\AttributeNumbers.h" />
     <ClInclude Include="src\Core\AttributeRuntime.h" />
     <ClInclude Include="src\Core\CheckpointRuntime.h" />
@@ -78,6 +80,7 @@
     <ClInclude Include="src\UI\MapTrailRibbon.h" />
     <ClInclude Include="src\Core\VisualAttributes.h" /><ClInclude Include="src\UI\CategoryMenu.h" />
     <ClInclude Include="src\Core\MapTrailVisuals.h" />
+    <ClInclude Include="src\Core\MapCalibration.h" />
     <ClInclude Include="src\Core\PieUIBridge.h" />
     <ClInclude Include="src\Core\Presets.h" />
     <ClInclude Include="src\UI\ShortcutSettings.h" />
@@ -90,5 +93,5 @@
   </ItemGroup>
   <ItemGroup><ResourceCompile Include="src\Taquito.rc" /><Image Include="src\Resources\taquito.png" /></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <ItemGroup><ClInclude Include="src\third_party\good_render\good_render.h" /><ClInclude Include="src\Core\CategorySearch.h" /></ItemGroup>
+  <ItemGroup><ClInclude Include="src\third_party\good_render\good_render.h" /><ClInclude Include="src\Core\CategorySearch.h" /><ClInclude Include="src\Core\AssetSelection.h" /><ClInclude Include="src\Core\TrailStreaming.h" /></ItemGroup>
 </Project>
