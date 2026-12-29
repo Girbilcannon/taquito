@@ -103,13 +103,22 @@ inline bool Actionable(const TacoPack::Style& s) {
     return s.achievementId>0 || !s.resetGuids.empty() || (!s.cpFinish && !s.cpReset.empty() && s.cpResetActivationAllowed) || !s.copy.empty() || !s.showCategory.empty() || !s.hideCategory.empty() || !s.toggleCategory.empty() ||
         s.behavior==1 || s.behavior==2 || s.behavior==3 || s.behavior==4 || s.behavior==6 || s.behavior==7 || s.behavior==101;
 }
-inline bool ScalableTrigger(const TacoPack::Style& s) {
-    return s.hasTriggerRegion && !s.checkpoint && !s.cpFinish && !s.cpResetConfigured;
+inline bool AlternativeTrigger(const TacoPack::Style& s) {
+    // Only real ordinary interactions with an implicit positive radius.
+    // Never reinterpret an authored zero, malformed range, or checkpoint.
+    return !s.hasTriggerRegion && s.attributes.count("triggerrange")==0 &&
+        std::isfinite(s.triggerRange) && s.triggerRange>0 && Actionable(s) &&
+        !s.checkpoint && !s.cpFinish && !s.cpResetConfigured;
 }
-// Pass a clamped multiplier. Leave default/manual fallback and checkpoint
-// radii alone. Calculate in double so even oversized pack values stay finite.
-inline double EffectiveTriggerRange(const TacoPack::Style& s,float multiplier) {
-    return static_cast<double>(s.triggerRange)*(ScalableTrigger(s) ? multiplier : 1.0f);
+inline bool ScalableTrigger(const TacoPack::Style& s,bool includeAlternatives=false) {
+    return !s.checkpoint && !s.cpFinish && !s.cpResetConfigured &&
+        (s.hasTriggerRegion || (includeAlternatives && AlternativeTrigger(s)));
+}
+// Pass a clamped multiplier. Optional alternative interactions add one metre
+// before scaling. Calculate in double; checkpoint radii remain untouched.
+inline double EffectiveTriggerRange(const TacoPack::Style& s,float multiplier,bool includeAlternatives=false) {
+    const double base=static_cast<double>(s.triggerRange)+(includeAlternatives&&AlternativeTrigger(s) ? 1.0 : 0.0);
+    return base*(ScalableTrigger(s,includeAlternatives) ? multiplier : 1.0f);
 }
 inline bool ScalableInfo(const TacoPack::Style& s) {
     return !s.info.empty() && s.infoRange>0 && !s.checkpoint && !s.cpFinish && !s.cpResetConfigured;
@@ -118,11 +127,11 @@ inline double EffectiveInfoRange(const TacoPack::Style& s,float multiplier) {
     return static_cast<double>(s.infoRange)*(ScalableInfo(s) ? multiplier : 1.0f);
 }
 struct PreviewRadii {float trigger=0,info=0;};
-inline PreviewRadii Preview(const TacoPack::Style& s,float triggerMultiplier,float infoMultiplier) {
+inline PreviewRadii Preview(const TacoPack::Style& s,float triggerMultiplier,float infoMultiplier,bool includeAlternatives=false) {
     const auto radius=[](double value) {
         return value>0 && value<std::numeric_limits<float>::max()/16.0 ? static_cast<float>(value) : 0.0f;
     };
-    return {ScalableTrigger(s)&&Actionable(s) ? radius(EffectiveTriggerRange(s,triggerMultiplier)) : 0.0f,
+    return {ScalableTrigger(s,includeAlternatives)&&Actionable(s) ? radius(EffectiveTriggerRange(s,triggerMultiplier,includeAlternatives)) : 0.0f,
             ScalableInfo(s) ? radius(EffectiveInfoRange(s,infoMultiplier)) : 0.0f};
 }
 inline std::string Message(const std::string& text,const std::string& custom) {
@@ -149,13 +158,14 @@ class Proximity {
     uint32_t map_=0;
     bool baseline_=false;
     float multiplier_=TriggerRange::Default;
+    bool includeAlternatives_=false;
     TacoPack::Vec3 previous_{};
 public:
     void Reset() {inside_.clear();infoInside_.clear();map_=0;baseline_=false;}
     bool IsInfoInside(const TacoPack::Marker* marker) const {return infoInside_.count(marker)!=0;}
     // The callback is logical eligibility, never artwork/per-view visibility.
     // Info uses infoRange; action/copy/auto entry use triggerRange in meters.
-    Selection Update(const std::vector<TacoPack::Pack>& packs,uint32_t map,TacoPack::Vec3 player,bool active,bool (*eligible)(const TacoPack::Marker&)=nullptr,const AssetSelection::Index* assets=nullptr,float multiplier=TriggerRange::Default,float infoMultiplier=TriggerRange::Default) {
+    Selection Update(const std::vector<TacoPack::Pack>& packs,uint32_t map,TacoPack::Vec3 player,bool active,bool (*eligible)(const TacoPack::Marker&)=nullptr,const AssetSelection::Index* assets=nullptr,float multiplier=TriggerRange::Default,float infoMultiplier=TriggerRange::Default,bool includeAlternatives=false) {
         Selection selected;
         if(!active || !map) {Reset();return selected;}
         if(map_!=map) {Reset();map_=map;}
@@ -166,13 +176,15 @@ public:
         infoMultiplier=TriggerRange::Clamp(infoMultiplier);
         const bool rangeChanged=multiplier!=multiplier_;
         multiplier_=multiplier;
+        const bool alternativeChanged=includeAlternatives!=includeAlternatives_;
+        includeAlternatives_=includeAlternatives;
         std::unordered_set<const TacoPack::Marker*> inside;
         std::unordered_set<const TacoPack::Marker*> infoInside;
         double infoDistance=std::numeric_limits<double>::infinity(),copyDistance=infoDistance,autoDistance=infoDistance,actionDistance=infoDistance;
         for(const auto& pack:packs) for(const auto& marker:AssetSelection::Markers(pack,assets)) {
             if(marker.map!=map || (marker.style.info.empty() && !Actionable(marker.style)) || !TacoPack::IsVisible(marker.category) || (eligible && !eligible(marker))) continue;
             const double x=static_cast<double>(marker.position.x)-player.x,y=static_cast<double>(marker.position.y)-player.y,z=static_cast<double>(marker.position.z)-player.z;
-            const double distance=x*x+y*y+z*z,range=EffectiveTriggerRange(marker.style,multiplier),infoRange=EffectiveInfoRange(marker.style,infoMultiplier);
+            const double distance=x*x+y*y+z*z,range=EffectiveTriggerRange(marker.style,multiplier,includeAlternatives),infoRange=EffectiveInfoRange(marker.style,infoMultiplier);
             if(!std::isfinite(distance)) continue;
             if(!marker.style.info.empty() && std::isfinite(infoRange) && infoRange>=0 && distance<=infoRange*infoRange) {
                 infoInside.insert(&marker);
@@ -184,7 +196,7 @@ public:
                 if(!marker.style.copy.empty() && distance<copyDistance) {selected.copy=&marker;copyDistance=distance;}
                 // Rebaseline resized regions without treating a HUD adjustment
                 // as character movement. Other markers can still trigger.
-                if(marker.style.autoTrigger && baseline_ && !(rangeChanged && ScalableTrigger(marker.style)) && !inside_.count(&marker)) {
+                if(marker.style.autoTrigger && baseline_ && !((rangeChanged && ScalableTrigger(marker.style,includeAlternatives)) || (alternativeChanged && AlternativeTrigger(marker.style))) && !inside_.count(&marker)) {
                     if(distance<autoDistance){selected.automatic=&marker;autoDistance=distance;}
                     selected.entered.push_back(&marker);
                 }

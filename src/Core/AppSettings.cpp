@@ -173,6 +173,7 @@ void AppSettings::Load(const std::filesystem::path& directory, std::vector<TacoP
             else if (kind == "searchEnabled") state.searchEnabled=value;
             else if (kind == "filterByMap") state.filterByMap=value;
             else if (kind == "mapDpiScaling") state.mapDpiScaling=value;
+            else if (kind == "includeAlternativeTriggers") state.triggerRange.includeAlternatives=value;
             else if (kind == "triggerRangeWorld") state.triggerRange.world=value;
             else if (kind == "triggerRangeMap") state.triggerRange.map=value;
             else if (kind == "triggerRangeMinimap") state.triggerRange.mini=value;
@@ -240,7 +241,8 @@ void AppSettings::Save(const std::filesystem::path& directory, const std::vector
            << "triggerRangeMap " << settings.triggerRange.map << '\n'
            << "triggerRangeMinimap " << settings.triggerRange.mini << '\n'
            << "triggerRangeMultiplier " << settings.triggerRange.multiplier << '\n'
-           << "infoRangeMultiplier " << settings.triggerRange.infoMultiplier << '\n';
+           << "infoRangeMultiplier " << settings.triggerRange.infoMultiplier << '\n'
+           << "includeAlternativeTriggers " << settings.triggerRange.includeAlternatives << '\n';
     output << "searchEnabled " << settings.searchEnabled << '\n';
     output << "filterByMap " << settings.filterByMap << '\n';
     output << "luaScriptAlerts " << settings.luaScriptAlerts << "\nworldVerticalOffset " << settings.worldVerticalOffset << '\n';

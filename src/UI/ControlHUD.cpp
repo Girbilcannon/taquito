@@ -119,7 +119,9 @@ bool TriggerPanel(const Style& skin,TriggerRange::Options& options,bool horizont
     const float checkboxRow=3*(ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x)
         + ImGui::CalcTextSize("World").x+ImGui::CalcTextSize(map).x+ImGui::CalcTextSize(mini).x
         + 2*ImGui::GetStyle().ItemSpacing.x;
-    const float width=std::max(checkboxRow,2*DialWidth+DialGap);
+    const float alternativesWidth=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+
+        ImGui::CalcTextSize("Include alternative triggers").x;
+    const float width=std::max({checkboxRow,2*DialWidth+DialGap,alternativesWidth});
     const float x=ImGui::GetCursorPosX(),y=ImGui::GetCursorPosY();
     if(horizontal){
         ImGui::Dummy({width,0});ImGui::SetCursorPosY(y);
@@ -148,6 +150,9 @@ bool TriggerPanel(const Style& skin,TriggerRange::Options& options,bool horizont
         changed|=slider("Trigger range",options.multiplier,TriggerRange::TriggerColor);
         changed|=slider("Info range",options.infoMultiplier,TriggerRange::InfoColor);
     }
+    if(horizontal)ImGui::SetCursorPosX(x+(width-alternativesWidth)*.5f);
+    changed|=ImGui::Checkbox("Include alternative triggers",&options.includeAlternatives);
+    if(ImGui::IsItemHovered())ImGui::SetTooltip("Includes ordinary interactable markers without an explicit trigger range, such as behavior 7. Uses (default range + 1 metre) x multiplier. Explicit zero ranges, checkpoint ranges and info ranges are unchanged.");
     options.multiplier=TriggerRange::Clamp(options.multiplier);
     options.infoMultiplier=TriggerRange::Clamp(options.infoMultiplier);
     ImGui::EndGroup();ImGui::PopID();return changed;
@@ -201,7 +206,7 @@ void ControlHUD::Render(void (*save)()) {
     ImGui::SetWindowFontScale(fontScale>0?14.0f/fontScale:1);
     if(visible) {
         const bool horizontalWanted=drawer?static_cast<int>(EdgeDrawers::Config(drawerId).edge)>=2:settings.controlHudHorizontal;
-        const bool horizontal=horizontalWanted&&(drawer?EdgeDrawers::Limit(drawerId).x:screen.x)>=920;
+        const bool horizontal=horizontalWanted&&(drawer?EdgeDrawers::Limit(drawerId).x:screen.x)>=960;
         if(horizontal)ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{DialGap,3});
         const float top=ImGui::GetCursorScreenPos().y;
         auto* draw=ImGui::GetWindowDrawList();

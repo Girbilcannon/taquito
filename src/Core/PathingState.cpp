@@ -28,7 +28,7 @@ AddonLifetime::Storage<RuntimeState> storage;
 auto& [mutex,raiseEvent,lastBody,lastJson,revision,raisedEvents,receivedRequests,publishedPacks,readablePacks,snapshotReady,active,consumerAvailable,dirty,replyPending,inputRevision,builds,lastBuildMs,maxBuildMs]=storage.Get();
 struct RangeQuery {
     uint32_t map=0;
-    bool ready=false,minimap=false,worldMap=false;
+    bool ready=false,minimap=false,worldMap=false,includeAlternatives=false;
     float triggerMultiplier=1,infoMultiplier=1;
     uint64_t selection=0;
     bool operator==(const RangeQuery&) const=default;
@@ -211,6 +211,7 @@ void PathingState::UpdateRanges(const std::vector<TacoPack::Pack>& packs,const A
     if(enabled) {
         query.triggerMultiplier=TriggerRange::Clamp(settings.triggerRange.multiplier);
         query.infoMultiplier=TriggerRange::Clamp(settings.triggerRange.infoMultiplier);
+        query.includeAlternatives=settings.triggerRange.includeAlternatives;
         query.selection=assets.Rebuilds();
     }
     {
@@ -231,7 +232,7 @@ void PathingState::UpdateRanges(const std::vector<TacoPack::Pack>& packs,const A
         for(const auto& pack:packs) {
             for(const auto& marker:assets.Markers(pack)) {
                 if(marker.map!=map)continue;
-                const auto radii=MarkerActions::Preview(marker.style,query.triggerMultiplier,query.infoMultiplier);
+                const auto radii=MarkerActions::Preview(marker.style,query.triggerMultiplier,query.infoMultiplier,query.includeAlternatives);
                 if(radii.trigger==0&&radii.info==0)continue;
                 if(!AttributeRuntime::InteractionAvailable(marker))continue;
                 const auto& pos=marker.position;

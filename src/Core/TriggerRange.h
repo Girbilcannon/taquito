@@ -8,6 +8,7 @@ constexpr float Minimum=.25f, Maximum=3.0f, Default=1.0f;
 struct Options {
     bool world=false, map=false, mini=false;
     float multiplier=Default,infoMultiplier=Default;
+    bool includeAlternatives=false;
 };
 inline float Clamp(float value) {
     return std::isfinite(value) ? std::clamp(value,Minimum,Maximum) : Default;

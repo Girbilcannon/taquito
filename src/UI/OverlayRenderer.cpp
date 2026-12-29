@@ -643,7 +643,7 @@ void Renderer::Draw(const std::vector<TacoPack::Pack>& packs, const Mumble::Data
         for(const auto& p:AssetSelection::Markers(pack,selection)) {
             if(p.map!=map || !AttributeRuntime::Visible(p)) continue;
             if(worldTriggerBudget||mapTriggerBudget) {
-                const auto radii=MarkerActions::Preview(p.style,rangeMultiplier,infoMultiplier);
+                const auto radii=MarkerActions::Preview(p.style,rangeMultiplier,infoMultiplier,preview.includeAlternatives);
                 const auto drawRange=[&](float radius,ImU32 color,float width) {
                     if(radius<=0)return;
                     if(worldTriggerBudget)DrawWorldTrigger(draw,proj,io.DisplaySize,p.position,radius,worldTriggerBudget,color,width,worldQuad);

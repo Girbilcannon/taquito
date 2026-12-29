@@ -130,7 +130,7 @@ void MarkerInteractions::Render(const std::vector<TacoPack::Pack>& packs,const M
     const TacoPack::Vec3 player=mumble ? TacoPack::Vec3{mumble->AvatarPosition.X,mumble->AvatarPosition.Y,mumble->AvatarPosition.Z} : TacoPack::Vec3{};
     const auto& settings=AppSettings::Get();
     const auto selection=proximity.Update(packs,mumble ? mumble->Context.MapID : 0,player,active,
-        AttributeRuntime::InteractionAvailable,assets,settings.triggerRange.multiplier,settings.triggerRange.infoMultiplier);
+        AttributeRuntime::InteractionAvailable,assets,settings.triggerRange.multiplier,settings.triggerRange.infoMultiplier,settings.triggerRange.includeAlternatives);
     if(active) for(auto it=dismissed.begin();it!=dismissed.end();) {
         if(!proximity.IsInfoInside(*it)) it=dismissed.erase(it);else ++it;
     }
